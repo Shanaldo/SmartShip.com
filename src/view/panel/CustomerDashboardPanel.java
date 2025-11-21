@@ -286,7 +286,7 @@ public class CustomerDashboardPanel extends JPanel {
     // Still routes to your existing panel; inside that panel you can hide/disable payment and show history only
     private void goToPayments() { mainFrame.switchPanel(new CustomerPaymentPanel(mainFrame, customer, shipmentController, paymentController)); }
     private void goToInvoices() { mainFrame.switchPanel(new CustomerInvoicePanel(mainFrame, customer, shipmentController)); }
-    private void goToProfile() { JOptionPane.showMessageDialog(this, "Profile feature coming soon!"); }
+    private void goToProfile() {mainFrame.switchPanel(new CustomerProfilePanel(mainFrame, customer, mainFrame.getCustomerController()));}
     private void goToManageCredit() { JOptionPane.showMessageDialog(this, "Manage Credit coming soon!"); }
     private void goToSupport() { JOptionPane.showMessageDialog(this, "Support coming soon!"); }
 
