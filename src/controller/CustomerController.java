@@ -8,36 +8,26 @@ import storage.FileManager;
  * CustomerController
  *
  * Manages customer records in the SmartShip system.
- * Handles adding, finding, and reloading customers from storage.
+ * Handles adding, finding, updating, and reloading customers from storage.
  * TRN is used as the unique identifier for each account.
  */
 public class CustomerController {
 
     private final List<Customer> customers;
 
-    /**
-     * Loads all customers immediately when the controller is created.
-     */
+    /** Loads all customers immediately when the controller is created. */
     public CustomerController() {
         this.customers = new ArrayList<>();
         reloadCustomers();
     }
 
-    /**
-     * Returns a snapshot of all customers currently in storage.
-     * Reloads the file before returning to ensure the data is up to date.
-     */
+    /** Returns a snapshot of all customers currently in storage. */
     public List<Customer> getAllCustomers() {
         reloadCustomers();
         return new ArrayList<>(customers);
     }
 
-    /**
-     * Adds a new customer if their TRN is not already in use.
-     *
-     * @param newCustomer The customer to add
-     * @return true if successfully added, false if invalid or duplicate
-     */
+    /** Adds a new customer if their TRN is not already in use. */
     public boolean addCustomer(Customer newCustomer) {
         if (newCustomer == null) return false;
 
@@ -57,24 +47,16 @@ public class CustomerController {
         return true;
     }
 
-    /**
-     * Searches for a single customer by TRN.
-     *
-     * @param trn The TRN to look up
-     * @return Customer if found, null otherwise
-     */
+    /** Finds a customer by TRN. */
     public Customer findByTrn(String trn) {
         if (trn == null || trn.isEmpty()) return null;
         return customers.stream()
-                .filter(c -> c.getTrn().equals(trn.trim()))
+                .filter(c -> c.getTrn().equalsIgnoreCase(trn.trim()))
                 .findFirst()
                 .orElse(null);
     }
 
-    /**
-     * Searches for all customers with a given username.
-     * (Usernames are not unique, so this can return multiple matches.)
-     */
+    /** Finds all customers with a given username (usernames not unique). */
     public List<Customer> findByUsername(String username) {
         if (username == null || username.isEmpty()) return Collections.emptyList();
         List<Customer> result = new ArrayList<>();
@@ -86,28 +68,67 @@ public class CustomerController {
         return result;
     }
 
-    /**
-     * Checks if a TRN already exists in the system.
-     */
+    /** Checks if a TRN already exists in the system. */
     public boolean trnExists(String trn) {
+        if (trn == null) return false;
         return customers.stream()
-                .anyMatch(c -> c.getTrn().equals(trn.trim()));
+                .anyMatch(c -> c.getTrn().equalsIgnoreCase(trn.trim()));
     }
 
-    /**
-     * Verifies that a customer has valid email, TRN, and phone format.
-     */
+    /** Validates email, TRN, and phone format. */
     private boolean isValidCustomer(Customer c) {
         return c.isValidEmail() && c.isValidTrn() && c.isValidPhone();
     }
 
-    /**
-     * Reloads the in-memory list of customers from the storage file.
-     * Useful when a new user signs up or external changes are made.
-     */
+    /** Reloads the in-memory list of customers from the storage file. */
     public void reloadCustomers() {
         customers.clear();
         customers.addAll(FileManager.loadCustomers());
         System.out.println("Reloaded " + customers.size() + " customer(s) from file.");
+    }
+
+    // ---------------------------------------------------------------------
+    //  NEW METHODS: Profile updates (address + password)
+    // ---------------------------------------------------------------------
+
+    /** Updates a customer's address and saves changes to file. */
+    public boolean updateAddress(Customer customer, String newAddress) {
+        if (customer == null) return false;
+        customer.setAddress(newAddress == null ? "" : newAddress.trim());
+
+        // persist changes
+        List<Customer> all = FileManager.loadCustomers();
+        for (Customer c : all) {
+            if (c.getUsername().equalsIgnoreCase(customer.getUsername())) {
+                c.setAddress(customer.getAddress());
+                break;
+            }
+        }
+        FileManager.saveCustomers(all);
+        return true;
+    }
+
+    /**
+     * Changes the customer's password after verifying the current one.
+     *
+     * @return true if updated successfully, false otherwise.
+     */
+    public boolean changePassword(Customer customer, String currentPw, String newPw) {
+        if (customer == null) return false;
+        if (currentPw == null || !currentPw.equals(customer.getPassword())) return false;
+        if (newPw == null || newPw.length() < 6) return false;
+
+        customer.setPassword(newPw);
+
+        // persist changes
+        List<Customer> all = FileManager.loadCustomers();
+        for (Customer c : all) {
+            if (c.getUsername().equalsIgnoreCase(customer.getUsername())) {
+                c.setPassword(newPw);
+                break;
+            }
+        }
+        FileManager.saveCustomers(all);
+        return true;
     }
 }
