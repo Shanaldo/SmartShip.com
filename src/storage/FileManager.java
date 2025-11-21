@@ -25,7 +25,7 @@ public class FileManager {
     private static final String SHIPMENT_FILE = "shipments.txt";
     private static final String PAYMENT_FILE  = "payments.txt";
 
-    // prefer full date-time, fall back to date-only for legacy rows
+    // Prefer full date-time, fall back to date-only for legacy rows
     private static final SimpleDateFormat DATE_TIME_FMT = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss");
     private static final SimpleDateFormat DATE_FMT      = new SimpleDateFormat("yyyy-MM-dd");
     static {
@@ -86,7 +86,13 @@ public class FileManager {
     //  CUSTOMER SECTION
     // ============================================================
 
-    /** Loads all customers from the file. */
+    /**
+     * Loads all customers from the file.
+     *
+     * Layout:
+     *  Legacy rows: username,password,email,trn,phone
+     *  New rows:    username,password,email,trn,phone,address
+     */
     public static List<Customer> loadCustomers() {
         ensureFileExists(USER_FILE);
         List<Customer> customers = new ArrayList<>();
@@ -100,13 +106,23 @@ public class FileManager {
                 String[] parts = line.split(",");
 
                 if (parts.length >= 5) {
-                    customers.add(new Customer(
-                            parts[0].trim(),
-                            parts[1].trim(),
-                            parts[2].trim(),
-                            parts[3].trim(),
-                            parts[4].trim()
-                    ));
+                    String username = parts[0].trim();
+                    String password = parts[1].trim();
+                    String email    = parts[2].trim();
+                    String trn      = parts[3].trim();
+                    String phone    = parts[4].trim();
+
+                    // Use legacy constructor, then set optional address
+                    Customer c = new Customer(username, password, email, trn, phone);
+
+                    // Optional address (new format: 6th column)
+                    if (parts.length >= 6) {
+                        c.setAddress(parts[5].trim());
+                    } else {
+                        c.setAddress(""); // no address stored in legacy row
+                    }
+
+                    customers.add(c);
                 }
             }
 
@@ -118,7 +134,11 @@ public class FileManager {
         return customers;
     }
 
-    /** Saves the full list of customers (overwrites file). */
+    /**
+     * Saves the full list of customers (overwrites file).
+     *
+     * New layout: username,password,email,trn,phone,address
+     */
     public static void saveCustomers(List<Customer> customers) {
         ensureFileExists(USER_FILE);
         try (BufferedWriter writer = new BufferedWriter(
@@ -130,7 +150,9 @@ public class FileManager {
                         sanitize(c.getPassword()),
                         sanitize(c.getEmail()),
                         sanitize(c.getTrn()),
-                        sanitize(c.getPhone())));
+                        sanitize(c.getPhone()),
+                        sanitize(c.getAddress())
+                ));
                 writer.newLine();
             }
 
@@ -140,7 +162,11 @@ public class FileManager {
         }
     }
 
-    /** Appends a single customer record to the end of the file. */
+    /**
+     * Appends a single customer record to the end of the file.
+     *
+     * New layout: username,password,email,trn,phone,address
+     */
     public static void appendCustomer(Customer c) {
         ensureFileExists(USER_FILE);
         try (BufferedWriter writer = new BufferedWriter(
@@ -151,7 +177,9 @@ public class FileManager {
                     sanitize(c.getPassword()),
                     sanitize(c.getEmail()),
                     sanitize(c.getTrn()),
-                    sanitize(c.getPhone())));
+                    sanitize(c.getPhone()),
+                    sanitize(c.getAddress())
+            ));
             writer.newLine();
             writer.flush();
 
@@ -228,7 +256,7 @@ public class FileManager {
                         s.setAmountPaid(parseDoubleSafe(p[18], 0));
                     }
 
-                    // Payment Date (now supports date-time)
+                    // Payment Date (supports date-time + legacy date-only)
                     if (indexExists(p,19)) {
                         s.setPaymentDate(parseDateSafe(p[19]));
                     }
@@ -252,7 +280,7 @@ public class FileManager {
                 new OutputStreamWriter(new FileOutputStream(SHIPMENT_FILE, false), StandardCharsets.UTF_8))) {
 
             for (Shipment s : shipments) {
-                writer.write(s.toCSV());  // toCSV now writes full date-time if present
+                writer.write(s.toCSV());  // toCSV writes full date-time if present
                 writer.newLine();
             }
 
