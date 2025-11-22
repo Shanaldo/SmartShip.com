@@ -11,6 +11,29 @@ import java.util.Date;
  * --------
  * Represents a package shipment created by a customer.
  * Used by ShipmentController and stored in shipments.txt.
+ *
+ * CSV layout (current):
+ *  0  - shipmentId
+ *  1  - customer username
+ *  2  - senderName
+ *  3  - senderPhone
+ *  4  - senderAddress
+ *  5  - recipientName
+ *  6  - recipientPhone
+ *  7  - recipientAddress
+ *  8  - weight
+ *  9  - length
+ *  10 - width
+ *  11 - height
+ *  12 - distance
+ *  13 - type
+ *  14 - zone
+ *  15 - status
+ *  16 - assignedDriver
+ *  17 - trackingNumber
+ *  18 - amountPaid
+ *  19 - paymentDate (yyyy-MM-dd'T'HH:mm:ss)
+ *  20 - driverLicense
  */
 public class Shipment implements Serializable {
 
@@ -29,26 +52,51 @@ public class Shipment implements Serializable {
     private String type;          // e.g. "Standard", "Express", "Fragile"
     private String zone;          // e.g. "Zone 1", "Zone 2", "Zone 3"
     private String status;        // e.g. "Pending", "Processed", "Paid", "Delivered"
-    private String assignedDriver;
+    private String assignedDriver;   // driver display name
     private String trackingNumber;
     private double distance;
+
+    // NEW: driver licence number (unique ID for driver)
+    private String driverLicense;
 
     // Payment-related fields
     private double amountPaid;
     private Date paymentDate;
 
-    // === NEW: Shipment creation date ===
+    // Shipment creation date
     private LocalDateTime createdDate;
 
     public Shipment() {
         this.createdDate = LocalDateTime.now();
     }
 
+    /**
+     * Legacy-style constructor (no driverLicense).
+     * Existing code that calls this will still compile.
+     */
     public Shipment(int shipmentId, Customer customer,
                     String senderName, String senderPhone, String senderAddress,
                     String recipientName, String recipientPhone, String recipientAddress,
                     double weight, double length, double width, double height,
                     String type, String zone, String status, String assignedDriver) {
+
+        this(shipmentId, customer,
+                senderName, senderPhone, senderAddress,
+                recipientName, recipientPhone, recipientAddress,
+                weight, length, width, height,
+                type, zone, status,
+                assignedDriver, "");  // driverLicense defaults to empty
+    }
+
+    /**
+     * New constructor including driverLicense.
+     */
+    public Shipment(int shipmentId, Customer customer,
+                    String senderName, String senderPhone, String senderAddress,
+                    String recipientName, String recipientPhone, String recipientAddress,
+                    double weight, double length, double width, double height,
+                    String type, String zone, String status,
+                    String assignedDriver, String driverLicense) {
 
         this.shipmentId = shipmentId;
         this.customer = customer;
@@ -66,6 +114,7 @@ public class Shipment implements Serializable {
         this.zone = zone;
         this.status = status;
         this.assignedDriver = assignedDriver;
+        this.driverLicense = driverLicense;
         this.trackingNumber = "";
         this.amountPaid = 0.0;
         this.paymentDate = null;
@@ -135,6 +184,10 @@ public class Shipment implements Serializable {
     public Date getPaymentDate() { return paymentDate; }
     public void setPaymentDate(Date paymentDate) { this.paymentDate = paymentDate; }
 
+    // NEW: driver license
+    public String getDriverLicense() { return driverLicense; }
+    public void setDriverLicense(String driverLicense) { this.driverLicense = driverLicense; }
+
     /** TRN helper for controllers */
     public String getCustomerTrn() {
         return (customer != null) ? customer.getTrn() : "";
@@ -146,7 +199,7 @@ public class Shipment implements Serializable {
         return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(paymentDate);
     }
 
-    // --- NEW: Creation date helpers ---
+    // --- Creation date helpers ---
     public LocalDateTime getCreatedDate() { return createdDate; }
     public void setCreatedDate(LocalDateTime createdDate) { this.createdDate = createdDate; }
 
@@ -182,20 +235,30 @@ public class Shipment implements Serializable {
         return total;
     }
 
-    // ---Amount to pay (unpaid balance) ---
+    // --- Amount to pay (unpaid balance) ---
     public double getAmountToPay() {
         return Math.max(0, getCost() - amountPaid);
     }
 
     @Override
     public String toString() {
-        return String.format("Shipment #%d - %s to %s (%s) [%s] | %.1f km]",
-                shipmentId, senderName, recipientName, trackingNumber, status, distance);
+        return String.format(
+                "Shipment #%d - %s to %s (%s) [%s] | %.1f km | Driver: %s (%s)",
+                shipmentId,
+                senderName,
+                recipientName,
+                trackingNumber,
+                status,
+                distance,
+                assignedDriver != null ? assignedDriver : "",
+                driverLicense != null ? driverLicense : ""
+        );
     }
 
     /**
      * Convert to CSV line for storage.
-     * NOTE: paymentDate now includes time (HH:mm:ss).
+     * paymentDate includes time (HH:mm:ss).
+     * NOTE: driverLicense is appended at the end to avoid breaking older indexes.
      */
     public String toCSV() {
         SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss");
@@ -221,7 +284,8 @@ public class Shipment implements Serializable {
                 safe(assignedDriver),
                 safe(trackingNumber),
                 String.valueOf(amountPaid),
-                dateTimeStr
+                dateTimeStr,
+                safe(driverLicense) // NEW extra column at the end
         );
     }
 
