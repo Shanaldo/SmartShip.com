@@ -2,15 +2,17 @@ package controller;
 
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
+
 import model.Customer;
 import model.Clerk;
+import model.Manager;
 import storage.FileManager;
 
 /**
  * UserController
  *
- * Manages customer and clerk accounts and login operations.
- * Allows login using either TRN or username.
+ * Manages customer, clerk, and manager accounts and login operations.
+ * Allows login using either TRN or username (and ID for staff).
  * Works entirely with plain-text passwords (for simplicity).
  */
 public class UserController {
@@ -18,51 +20,72 @@ public class UserController {
     // === Thread-safe lists for UI usage ===
     private final List<Customer> customers;
     private final List<Clerk> clerks;
+    private final List<Manager> managers;
 
     /**
-     * Loads all customers and initializes at least one default clerk.
+     * Loads all customers and initializes default staff accounts.
      */
     public UserController() {
         this.customers = new CopyOnWriteArrayList<>(FileManager.loadCustomers());
-        this.clerks = new CopyOnWriteArrayList<>();
+        this.clerks    = new CopyOnWriteArrayList<>();
+        this.managers  = new CopyOnWriteArrayList<>();
 
-        // Add a default Clerk (you can add more later if needed)
+        // === Default Clerk ===
         Clerk defaultClerk = new Clerk("C001", "admin", "admin123", "System Clerk");
         clerks.add(defaultClerk);
 
+        // === Default Manager ===
+        Manager defaultManager = new Manager("M001", "manager", "manager123", "System Manager");
+        managers.add(defaultManager);
+
         log("Loaded " + customers.size() + " customer(s) from file.");
-        log("Loaded " + clerks.size() + " clerk(s) (default: " + defaultClerk.getUsername() + ")");
+        log("Loaded " + clerks.size()    + " clerk(s) (default: " + defaultClerk.getUsername() + ")");
+        log("Loaded " + managers.size()  + " manager(s) (default: " + defaultManager.getUsername() + ")");
     }
 
     /**
-     * Handles login for both Customer and Clerk accounts.
+     * Handles login for Customer, Manager, and Clerk accounts.
      *
-     * @param identifier Username or TRN
+     * @param identifier Username / TRN / Staff ID
      * @param password   Plain-text password
-     * @return Object (Customer or Clerk) if valid, null if invalid
+     * @return Object (Customer, Manager, or Clerk) if valid, null if invalid
      */
     public synchronized Object login(String identifier, String password) {
         if (isEmpty(identifier) || isEmpty(password)) return null;
+        String id = identifier.trim();
+        String pwd = password.trim();
 
         // === Try Customer login ===
         for (Customer c : customers) {
             boolean matchesId =
-                    c.getTrn().equalsIgnoreCase(identifier.trim()) ||
-                    c.getUsername().equalsIgnoreCase(identifier.trim());
+                    c.getTrn().equalsIgnoreCase(id) ||
+                    c.getUsername().equalsIgnoreCase(id);
 
-            if (matchesId && c.getPassword().equals(password.trim())) {
+            if (matchesId && c.getPassword().equals(pwd)) {
                 log("Customer login success: " + c.getUsername());
                 return c;
+            }
+        }
+
+        // === Try Manager login ===
+        for (Manager manager : managers) {
+            boolean matchesId =
+                    manager.getUsername().equalsIgnoreCase(id) ||
+                    manager.getManagerId().equalsIgnoreCase(id);
+
+            if (matchesId && manager.getPassword().equals(pwd)) {
+                log("Manager login success: " + manager.getUsername());
+                return manager;
             }
         }
 
         // === Try Clerk login ===
         for (Clerk clerk : clerks) {
             boolean matchesId =
-                    clerk.getUsername().equalsIgnoreCase(identifier.trim()) ||
-                    clerk.getClerkId().equalsIgnoreCase(identifier.trim());
+                    clerk.getUsername().equalsIgnoreCase(id) ||
+                    clerk.getClerkId().equalsIgnoreCase(id);
 
-            if (matchesId && clerk.getPassword().equals(password.trim())) {
+            if (matchesId && clerk.getPassword().equals(pwd)) {
                 log("Clerk login success: " + clerk.getUsername());
                 return clerk;
             }
@@ -103,6 +126,10 @@ public class UserController {
 
     public List<Clerk> getAllClerks() {
         return new ArrayList<>(clerks);
+    }
+
+    public List<Manager> getAllManagers() {
+        return new ArrayList<>(managers);
     }
 
     public synchronized void reloadCustomers() {
