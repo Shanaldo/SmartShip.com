@@ -12,7 +12,7 @@ import model.Shipment;
 
 /**
  * FileManager
- * ------------
+ * -----------
  * Centralized class for all file-based data operations (customers, shipments, payments).
  * Uses UTF-8 encoding for compatibility and CSV-style text storage.
  */
@@ -112,7 +112,6 @@ public class FileManager {
                     String trn      = parts[3].trim();
                     String phone    = parts[4].trim();
 
-                    // Use legacy constructor, then set optional address
                     Customer c = new Customer(username, password, email, trn, phone);
 
                     // Optional address (new format: 6th column)
@@ -200,10 +199,29 @@ public class FileManager {
 
     /**
      * Loads shipments and maps them to existing customers (by username).
-     * Supports BOTH legacy and new distance formats:
-     *  - Legacy:  distance at index 12
-     *  - New:     distance at index 20
-     * If the new field exists and is valid, it wins; otherwise we fall back to legacy.
+     *
+     * CSV layout (current):
+     *  0  - shipmentId
+     *  1  - customer username
+     *  2  - senderName
+     *  3  - senderPhone
+     *  4  - senderAddress
+     *  5  - recipientName
+     *  6  - recipientPhone
+     *  7  - recipientAddress
+     *  8  - weight
+     *  9  - length
+     *  10 - width
+     *  11 - height
+     *  12 - distance (legacy)
+     *  13 - type
+     *  14 - zone
+     *  15 - status
+     *  16 - assignedDriver
+     *  17 - trackingNumber
+     *  18 - amountPaid
+     *  19 - paymentDate
+     *  20 - distanceNew OR driverLicense (mixed, see logic below)
      */
     public static List<Shipment> loadShipments(List<Customer> customers) {
         ensureFileExists(SHIPMENT_FILE);
@@ -240,10 +258,16 @@ public class FileManager {
                     s.setWidth(parseDoubleSafe(safeGet(p,10), 0));
                     s.setHeight(parseDoubleSafe(safeGet(p,11), 0));
 
-                    // ---- DISTANCE (legacy/new) ----
+                    // ---- DISTANCE (legacy/new) + driverLicense handling ----
                     double distanceLegacy = parseDoubleSafe(indexExists(p,12) ? p[12] : null, 0);
                     double distanceNew    = parseDoubleSafe(indexExists(p,20) ? p[20] : null, Double.NaN);
-                    s.setDistance(!Double.isNaN(distanceNew) ? distanceNew : distanceLegacy);
+                    double finalDistance  = distanceLegacy;
+
+                    // If column 20 is numeric, treat as new distance (old format)
+                    if (!Double.isNaN(distanceNew)) {
+                        finalDistance = distanceNew;
+                    }
+                    s.setDistance(finalDistance);
 
                     s.setType(safeGet(p,13));
                     s.setZone(safeGet(p,14));
@@ -259,6 +283,17 @@ public class FileManager {
                     // Payment Date (supports date-time + legacy date-only)
                     if (indexExists(p,19)) {
                         s.setPaymentDate(parseDateSafe(p[19]));
+                    }
+
+                    // Driver Licence (NEW) - if column 20 is NON-numeric, treat as licence
+                    if (indexExists(p,20)) {
+                        String col20 = p[20].trim();
+                        if (!col20.isEmpty()) {
+                            // "numeric" check: if it's pure number (old distanceNew), ignore for licence
+                            if (!col20.matches("-?\\d+(\\.\\d+)?")) {
+                                s.setDriverLicense(col20);
+                            }
+                        }
                     }
 
                     shipments.add(s);
@@ -280,7 +315,7 @@ public class FileManager {
                 new OutputStreamWriter(new FileOutputStream(SHIPMENT_FILE, false), StandardCharsets.UTF_8))) {
 
             for (Shipment s : shipments) {
-                writer.write(s.toCSV());  // toCSV writes full date-time if present
+                writer.write(s.toCSV());  // toCSV writes distance + driverLicense
                 writer.newLine();
             }
 
