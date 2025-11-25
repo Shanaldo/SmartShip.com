@@ -43,7 +43,7 @@ public class Customer extends User {
         this.status = "Active";
     }
 
-    // Legacy constructor
+    // Legacy constructor 
     public Customer(String username, String password, String email,
                     String trn, String phone) {
 
