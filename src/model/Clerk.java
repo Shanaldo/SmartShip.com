@@ -11,32 +11,49 @@ public class Clerk implements Serializable {
     private static final long serialVersionUID = 1L;
 
     private String clerkId;
-    private String username;  
-    private String password;  
+    private String username;
+    private String password;
     private String name;
     private String email;
     private String phoneNumber;
+    private String status;   // ✅ NEW (Active / Inactive)
 
     // === Constructors ===
+
     public Clerk(String clerkId, String username, String password, String name) {
         this.clerkId = clerkId;
         this.username = username;
         this.password = password;
         this.name = name;
+        this.status = "Active";
     }
 
-    public Clerk(String clerkId, String username, String password, String name, String email, String phoneNumber) {
+    public Clerk(String clerkId, String username, String password,
+                 String name, String email, String phoneNumber) {
         this.clerkId = clerkId;
         this.username = username;
         this.password = password;
         this.name = name;
         this.email = email;
         this.phoneNumber = phoneNumber;
+        this.status = "Active";
+    }
+
+    public Clerk(String clerkId, String username, String password,
+                 String name, String email, String phoneNumber, String status) {
+        this.clerkId = clerkId;
+        this.username = username;
+        this.password = password;
+        this.name = name;
+        this.email = email;
+        this.phoneNumber = phoneNumber;
+        this.status = status;
     }
 
     public Clerk() {}
 
     // === Getters and Setters ===
+
     public String getClerkId() {
         return clerkId;
     }
@@ -69,6 +86,11 @@ public class Clerk implements Serializable {
         this.name = name;
     }
 
+    // ✅ Extra helpers for UI consistency
+    public String getFullName() {
+        return name;
+    }
+
     public String getEmail() {
         return email;
     }
@@ -85,15 +107,26 @@ public class Clerk implements Serializable {
         this.phoneNumber = phoneNumber;
     }
 
+    // ✅ NEW
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
     // === File I/O Helper Methods ===
+
     public String toRecordString() {
         return String.join(",",
-                clerkId,
-                username,
-                password,
-                name == null ? "" : name,
-                email == null ? "" : email,
-                phoneNumber == null ? "" : phoneNumber
+                safe(clerkId),
+                safe(username),
+                safe(password),
+                safe(name),
+                safe(email),
+                safe(phoneNumber),
+                safe(status)
         );
     }
 
@@ -105,10 +138,19 @@ public class Clerk implements Serializable {
         clerk.setClerkId(parts[0]);
         clerk.setUsername(parts[1]);
         clerk.setPassword(parts[2]);
+
         if (parts.length > 3) clerk.setName(parts[3]);
         if (parts.length > 4) clerk.setEmail(parts[4]);
         if (parts.length > 5) clerk.setPhoneNumber(parts[5]);
+        if (parts.length > 6) clerk.setStatus(parts[6]);
+        else clerk.setStatus("Active");
+
         return clerk;
+    }
+
+    // === Utility ===
+    private static String safe(String s) {
+        return (s == null) ? "" : s;
     }
 
     @Override
@@ -119,6 +161,7 @@ public class Clerk implements Serializable {
                 ", name='" + name + '\'' +
                 ", email='" + email + '\'' +
                 ", phoneNumber='" + phoneNumber + '\'' +
+                ", status='" + status + '\'' +
                 '}';
     }
 }
