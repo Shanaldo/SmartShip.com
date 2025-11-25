@@ -31,7 +31,7 @@ public class Customer extends User {
         super("", "", "customer");
     }
 
-    // ✅ Main constructor (full version)
+    // Main constructor
     public Customer(String customerId, String username, String password, String email,
                     String trn, String phone, String address) {
         super(username, password, "customer");
@@ -43,7 +43,7 @@ public class Customer extends User {
         this.status = "Active";
     }
 
-    // ✅ ADDED: Legacy constructor so signup works again
+    // Legacy constructor
     public Customer(String username, String password, String email,
                     String trn, String phone) {
 
