@@ -4,24 +4,17 @@ import java.util.regex.Pattern;
 
 /**
  * Customer
- *
  * Represents a customer in the SmartShip system.
- * Extends the base User class and adds contact and identity info.
- * Uses plain-text passwords for simplicity.
- *
- * Fields saved to file (in this order):
- *  username, password, email, trn, phone, address
  */
 public class Customer extends User {
 
+    private String customerId;       
     private String email;
     private String trn;
     private String phone;
-
-    // --- Basic address field for compatibility with FileManager ---
     private String address;
 
-    // --- Expanded address structure for Profile screen ---
+    // Expanded profile fields
     private String addressLine1;
     private String addressLine2;
     private String city;
@@ -30,25 +23,45 @@ public class Customer extends User {
     private String postalCode;
     private String pickupLocation;
 
-    /**
-     * Legacy constructor (no address).
-     */
-    public Customer(String username, String password, String email, String trn, String phone) {
-        this(username, password, email, trn, phone, "");
+    private String status = "Active"; 
+
+    // ---------------- Constructors ----------------
+
+    public Customer() {
+        super("", "", "customer");
     }
 
-    /**
-     * New constructor including address.
-     */
-    public Customer(String username, String password, String email, String trn, String phone, String address) {
+    // ✅ Main constructor (full version)
+    public Customer(String customerId, String username, String password, String email,
+                    String trn, String phone, String address) {
         super(username, password, "customer");
+        this.customerId = safe(customerId);
         this.email = safe(email);
         this.trn = safe(trn);
         this.phone = safe(phone);
         this.address = safe(address);
+        this.status = "Active";
+    }
+
+    // ✅ ADDED: Legacy constructor so signup works again
+    public Customer(String username, String password, String email,
+                    String trn, String phone) {
+
+        this(
+            "C" + System.currentTimeMillis(), // auto-generate ID
+            username,
+            password,
+            email,
+            trn,
+            phone,
+            "" // blank address for now
+        );
     }
 
     // ---------------- Getters & Setters ----------------
+
+    public String getCustomerId() { return customerId; }
+    public void setCustomerId(String customerId) { this.customerId = safe(customerId); }
 
     public String getEmail() { return email; }
     public void setEmail(String email) { this.email = safe(email); }
@@ -83,6 +96,12 @@ public class Customer extends User {
     public String getPickupLocation() { return pickupLocation; }
     public void setPickupLocation(String pickupLocation) { this.pickupLocation = safe(pickupLocation); }
 
+    // ---------------- Status ----------------
+    public String getStatus() { return status; }
+    public void setStatus(String status) { 
+        this.status = (status == null || status.isBlank()) ? "Active" : status; 
+    }
+
     // ---------------- Validation ----------------
 
     public boolean isValidEmail() {
@@ -98,13 +117,49 @@ public class Customer extends User {
         return phone != null && phone.matches("^(\\d{10}|\\d{3}-\\d{3}-\\d{4})$");
     }
 
-    private String safe(String s) { return s == null ? "" : s.trim(); }
+    // ---------------- File Helpers ----------------
+
+    public String toRecordString() {
+        return String.join(",",
+                safe(customerId),
+                safe(getUsername()),
+                safe(getPassword()),
+                safe(email),
+                safe(trn),
+                safe(phone),
+                safe(address),
+                safe(status)
+        );
+    }
+
+    public static Customer fromRecordString(String record) {
+        String[] p = record.split(",");
+        if (p.length < 3) return null;
+
+        Customer c = new Customer();
+        c.setCustomerId(p[0]);
+        c.setUsername(p[1]);
+        c.setPassword(p[2]);
+
+        if (p.length > 3) c.setEmail(p[3]);
+        if (p.length > 4) c.setTrn(p[4]);
+        if (p.length > 5) c.setPhone(p[5]);
+        if (p.length > 6) c.setAddress(p[6]);
+        if (p.length > 7) c.setStatus(p[7]);
+        else c.setStatus("Active");
+
+        return c;
+    }
+
+    private String safe(String s) {
+        return s == null ? "" : s.trim();
+    }
 
     @Override
     public String toString() {
         return String.format(
-                "Customer(username=%s, email=%s, trn=%s, phone=%s, address=%s)",
-                getUsername(), email, trn, phone, address
+                "Customer(id=%s, username=%s, email=%s, trn=%s, phone=%s, status=%s)",
+                customerId, getUsername(), email, trn, phone, status
         );
     }
 }
