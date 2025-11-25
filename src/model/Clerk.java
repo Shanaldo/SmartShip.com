@@ -16,7 +16,7 @@ public class Clerk implements Serializable {
     private String name;
     private String email;
     private String phoneNumber;
-    private String status;   // ✅ NEW (Active / Inactive)
+    private String status;   
 
     // === Constructors ===
 
@@ -86,7 +86,7 @@ public class Clerk implements Serializable {
         this.name = name;
     }
 
-    // ✅ Extra helpers for UI consistency
+    // Extra helpers for UI consistency
     public String getFullName() {
         return name;
     }
@@ -107,7 +107,6 @@ public class Clerk implements Serializable {
         this.phoneNumber = phoneNumber;
     }
 
-    // ✅ NEW
     public String getStatus() {
         return status;
     }
