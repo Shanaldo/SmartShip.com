@@ -3,6 +3,7 @@ package view;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
+
 import controller.*;
 import view.panel.*;
 
@@ -22,6 +23,7 @@ public class SmartShipMainFrame extends JFrame {
     private final CustomerController customerController;
     private final ShipmentController shipmentController;
     private final PaymentController paymentController;
+    private final DriverController driverController;
 
     // Current panel on screen
     private JPanel currentPanel;
@@ -41,6 +43,7 @@ public class SmartShipMainFrame extends JFrame {
         this.customerController = new CustomerController();
         this.shipmentController = new ShipmentController();
         this.paymentController = new PaymentController();
+        this.driverController = new DriverController();   
 
         // Build the app window
         initializeFrame();
@@ -105,7 +108,7 @@ public class SmartShipMainFrame extends JFrame {
 
         MenuItem aboutItem = new MenuItem("About");
         aboutItem.addActionListener(e -> JOptionPane.showMessageDialog(this,
-                "SmartShip Jamaica\nA logistics management system for Customers and Clerks.",
+                "SmartShip Jamaica\nA logistics management system for Customers, Clerks, and Managers.",
                 "About SmartShip",
                 JOptionPane.INFORMATION_MESSAGE));
 
@@ -184,10 +187,25 @@ public class SmartShipMainFrame extends JFrame {
     // ===============================
     // Controller Getters
     // ===============================
-    public UserController getUserController() { return userController; }
-    public CustomerController getCustomerController() { return customerController; }
-    public ShipmentController getShipmentController() { return shipmentController; }
-    public PaymentController getPaymentController() { return paymentController; }
+    public UserController getUserController() {
+        return userController;
+    }
+
+    public CustomerController getCustomerController() {
+        return customerController;
+    }
+
+    public ShipmentController getShipmentController() {
+        return shipmentController;
+    }
+
+    public PaymentController getPaymentController() {
+        return paymentController;
+    }
+
+    public DriverController getDriverController() {   
+        return driverController;
+    }
 
     // ===============================
     // Entry Point
