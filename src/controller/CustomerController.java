@@ -88,7 +88,7 @@ public class CustomerController {
     }
 
     // ---------------------------------------------------------------------
-    //  NEW METHODS: Profile updates (address + password)
+    //   Profile updates (address + password)
     // ---------------------------------------------------------------------
 
     /** Updates a customer's address and saves changes to file. */
