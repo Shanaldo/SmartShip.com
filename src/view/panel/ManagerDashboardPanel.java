@@ -107,7 +107,7 @@ public class ManagerDashboardPanel extends JPanel {
                 e -> openUserManagementPanel()));
         nav.add(Box.createVerticalStrut(ITEM_GAP));
 
-        nav.add(sidebarButton("Reports & Analytics", e -> msg("Reports & Analytics coming soon!")));
+        nav.add(sidebarButton("Reports & Analytics", e -> mainFrame.switchPanel(new ManagerReportsPanel(mainFrame, manager, shipmentController))));
         nav.add(Box.createVerticalStrut(ITEM_GAP));
 
         nav.add(sidebarButton("Support", e -> msg("Support portal coming soon!")));
@@ -267,7 +267,7 @@ public class ManagerDashboardPanel extends JPanel {
                 e -> openUserManagementPanel()));
 
         cards.add(featureCard("Reports & Analytics",
-                e -> msg("Reports & Analytics panel coming soon!")));
+                e -> mainFrame.switchPanel(new ManagerReportsPanel(mainFrame, manager, ShipmentController.getInstance()))));
 
         cards.add(featureCard("Settings & Support",
                 e -> msg("Settings & Support coming soon!")));

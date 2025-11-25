@@ -13,9 +13,21 @@ import view.SmartShipMainFrame;
 
 public class CustomerProfilePanel extends JPanel {
 
+    public enum Tab {
+        PERSONAL, ADDRESS, SECURITY, PICKUP
+    }
+
     private final SmartShipMainFrame mainFrame;
     private final CustomerController customerController;
     private final Customer customer;
+
+    // whether we are forcing the user to fill address on first login
+    private boolean forceAddress = false;
+    private Tab startTab = Tab.PERSONAL;
+
+    // keep references so we can enable later
+    private JTabbedPane tabbedPane;
+    private JButton backButton;
 
     // Colors (match shipments look)
     private static final Color PRIMARY      = new Color(10, 45, 50);
@@ -74,12 +86,26 @@ public class CustomerProfilePanel extends JPanel {
     private JButton securityEnableBtn;
     private JButton securitySaveBtn;
 
+    // --------------------------------------------------------------------
+    // Constructors
+    // --------------------------------------------------------------------
     public CustomerProfilePanel(SmartShipMainFrame mainFrame,
                                 Customer customer,
                                 CustomerController customerController) {
+        this(mainFrame, customer, customerController, Tab.PERSONAL, false);
+    }
+
+    // used from LoginPanel when we want to force the Address tab
+    public CustomerProfilePanel(SmartShipMainFrame mainFrame,
+                                Customer customer,
+                                CustomerController customerController,
+                                Tab startTab,
+                                boolean forceAddress) {
         this.mainFrame = mainFrame;
         this.customer = customer;
         this.customerController = customerController;
+        this.startTab = startTab;
+        this.forceAddress = forceAddress;
 
         setLayout(new BorderLayout());
         setBackground(MAIN_BG);
@@ -102,18 +128,24 @@ public class CustomerProfilePanel extends JPanel {
         title.setForeground(Color.WHITE);
         title.setFont(new Font("Segoe UI", Font.BOLD, 22));
 
-        JButton backBtn = new JButton("← Back");
-        backBtn.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        backBtn.setForeground(PRIMARY);
-        backBtn.setBackground(Color.WHITE);
-        backBtn.setFocusPainted(false);
-        backBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        backBtn.setBorder(new EmptyBorder(6, 14, 6, 14));
-        backBtn.addActionListener(e ->
-                mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
+        backButton = new JButton("← Back");
+        backButton.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        backButton.setForeground(PRIMARY);
+        backButton.setBackground(Color.WHITE);
+        backButton.setFocusPainted(false);
+        backButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        backButton.setBorder(new EmptyBorder(6, 14, 6, 14));
+
+        if (forceAddress) {
+            // first-login address mode → can't go back yet
+            backButton.setEnabled(false);
+        } else {
+            backButton.addActionListener(e ->
+                    mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
+        }
 
         header.add(title, BorderLayout.WEST);
-        header.add(backBtn, BorderLayout.EAST);
+        header.add(backButton, BorderLayout.EAST);
         return header;
     }
 
@@ -121,15 +153,31 @@ public class CustomerProfilePanel extends JPanel {
     // Tabs
     // --------------------------------------------------------------------
     private JComponent buildTabs() {
-        JTabbedPane tabs = new JTabbedPane();
-        tabs.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        tabbedPane = new JTabbedPane();
+        tabbedPane.setFont(new Font("Segoe UI", Font.BOLD, 13));
 
-        tabs.addTab("Personal Info", buildPersonalTab());
-        tabs.addTab("Address", buildAddressTab());
-        tabs.addTab("Security", buildSecurityTab());
-        tabs.addTab("Authorized Pickup", buildPickupTab());
+        tabbedPane.addTab("Personal Info", buildPersonalTab());
+        tabbedPane.addTab("Address",       buildAddressTab());
+        tabbedPane.addTab("Security",      buildSecurityTab());
+        tabbedPane.addTab("Authorized Pickup", buildPickupTab());
 
-        return tabs;
+        if (forceAddress) {
+            // Force them to the Address tab and disable others
+            tabbedPane.setSelectedIndex(1);        // Address
+            tabbedPane.setEnabledAt(0, false);     // Personal
+            tabbedPane.setEnabledAt(2, false);     // Security
+            tabbedPane.setEnabledAt(3, false);     // Pickup
+        } else {
+            // Normal behaviour → start on whichever tab was requested
+            switch (startTab) {
+                case ADDRESS  -> tabbedPane.setSelectedIndex(1);
+                case SECURITY -> tabbedPane.setSelectedIndex(2);
+                case PICKUP   -> tabbedPane.setSelectedIndex(3);
+                default       -> tabbedPane.setSelectedIndex(0);
+            }
+        }
+
+        return tabbedPane;
     }
 
     // ------------------ Personal Info Tab ------------------
@@ -156,10 +204,10 @@ public class CustomerProfilePanel extends JPanel {
         JPanel card = buildFormCard();
         GridBagConstraints gbc = baseGbc();
         firstNameField = addLabeledField(card, "First Name*", gbc, 0, 0);
-        lastNameField  = addLabeledField(card, "Last Name*", gbc, 1, 0);
+        lastNameField  = addLabeledField(card, "Last Name*",  gbc, 1, 0);
 
-        phoneField     = addLabeledField(card, "Phone Number*", gbc, 0, 1);
-        emailField     = addLabeledField(card, "Email Address*", gbc, 1, 1);
+        phoneField     = addLabeledField(card, "Phone Number*",   gbc, 0, 1);
+        emailField     = addLabeledField(card, "Email Address*",   gbc, 1, 1);
 
         trnField       = addLabeledField(card, "TRN", gbc, 0, 2);
         trnField.setEditable(false);
@@ -213,12 +261,12 @@ public class CustomerProfilePanel extends JPanel {
         JPanel card = buildFormCard();
         GridBagConstraints gbc = baseGbc();
 
-        addr1Field   = addLabeledField(card, "Address Line 1*", gbc, 0, 0);
-        addr2Field   = addLabeledField(card, "Address Line 2", gbc, 1, 0);
-        cityField    = addLabeledField(card, "Parish/City*", gbc, 0, 1);
-        stateField   = addLabeledField(card, "State*", gbc, 1, 1);
+        addr1Field   = addLabeledField(card, "Address Line 1*",  gbc, 0, 0);
+        addr2Field   = addLabeledField(card, "Address Line 2",   gbc, 1, 0);
+        cityField    = addLabeledField(card, "Parish/City*",     gbc, 0, 1);
+        stateField   = addLabeledField(card, "State (if applicable)", gbc, 1, 1);
         zipField     = addLabeledField(card, "ZIP / Postal Code", gbc, 0, 2);
-        countryField = addLabeledField(card, "Country*", gbc, 1, 2);
+        countryField = addLabeledField(card, "Country*",         gbc, 1, 2);
 
         root.add(card, BorderLayout.CENTER);
 
@@ -266,7 +314,7 @@ public class CustomerProfilePanel extends JPanel {
         GridBagConstraints gbc = baseGbc();
 
         currentPwdField = addLabeledPassword(card, "Current Password*", gbc, 0);
-        newPwdField     = addLabeledPassword(card, "New Password*", gbc, 1);
+        newPwdField     = addLabeledPassword(card, "New Password*",     gbc, 1);
         confirmPwdField = addLabeledPassword(card, "Confirm Password*", gbc, 2);
 
         root.add(card, BorderLayout.CENTER);
@@ -406,8 +454,8 @@ public class CustomerProfilePanel extends JPanel {
     private JButton makePrimaryButton(String text) {
         JButton b = new JButton(text);
         b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        b.setBackground(new Color(10,45,50));   
-        b.setForeground(Color.WHITE);             
+        b.setBackground(new Color(10,45,50));
+        b.setForeground(Color.WHITE);
         b.setFocusPainted(false);
         b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         b.setBorder(new EmptyBorder(8, 16, 8, 16));
@@ -416,7 +464,6 @@ public class CustomerProfilePanel extends JPanel {
         b.setBorderPainted(false);
         return b;
     }
-
 
     private JButton makeSecondaryButton(String text) {
         JButton b = new JButton(text);
@@ -537,7 +584,7 @@ public class CustomerProfilePanel extends JPanel {
         String email = emailField.getText().trim();
 
         if (first.isEmpty() || last.isEmpty() ||
-            phone.isEmpty() || email.isEmpty()) {
+                phone.isEmpty() || email.isEmpty()) {
             JOptionPane.showMessageDialog(this,
                     "First name, last name, phone and email are required.",
                     "Validation Error", JOptionPane.WARNING_MESSAGE);
@@ -546,7 +593,7 @@ public class CustomerProfilePanel extends JPanel {
 
         // Simple validation for names (letters / spaces / hyphen / apostrophe)
         if (!first.matches("[A-Za-z\\s'-]{2,}") ||
-            !last.matches("[A-Za-z\\s'-]{2,}")) {
+                !last.matches("[A-Za-z\\s'-]{2,}")) {
             JOptionPane.showMessageDialog(this,
                     "Please enter a valid first and last name.",
                     "Validation Error", JOptionPane.WARNING_MESSAGE);
@@ -592,12 +639,22 @@ public class CustomerProfilePanel extends JPanel {
         String state   = stateField.getText().trim();
         String country = countryField.getText().trim();
 
-        if (a1.isEmpty() || city.isEmpty() || state.isEmpty() || country.isEmpty()) {
+       boolean isJamaica = country.equalsIgnoreCase("jamaica");
+
+        if (a1.isEmpty() || city.isEmpty() || country.isEmpty()) {
             JOptionPane.showMessageDialog(this,
                     "Please fill in all required address fields (*).",
                     "Validation Error", JOptionPane.WARNING_MESSAGE);
             return;
         }
+
+        if (!isJamaica && state.isEmpty()) {
+            JOptionPane.showMessageDialog(this,
+                    "State is required for countries outside Jamaica.",
+                    "Validation Error", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
 
         String encoded = String.join(" | ",
                 a1,
@@ -616,6 +673,21 @@ public class CustomerProfilePanel extends JPanel {
         JOptionPane.showMessageDialog(this,
                 "Address updated successfully.",
                 "Saved", JOptionPane.INFORMATION_MESSAGE);
+
+        // If we were in "force address" mode, unlock the rest of the screen now
+        if (forceAddress) {
+            forceAddress = false;
+            if (tabbedPane != null) {
+                tabbedPane.setEnabledAt(0, true);
+                tabbedPane.setEnabledAt(2, true);
+                tabbedPane.setEnabledAt(3, true);
+            }
+            if (backButton != null) {
+                backButton.setEnabled(true);
+                backButton.addActionListener(ev ->
+                        mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
+            }
+        }
     }
 
     private void saveSecurityInfo(ActionEvent e) {

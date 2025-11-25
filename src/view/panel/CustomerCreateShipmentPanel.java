@@ -38,6 +38,7 @@ public class CustomerCreateShipmentPanel extends JPanel {
         this.customer = customer;
         this.shipmentController = shipmentController;
         initUI();
+        autoFillSenderInfo(); 
     }
 
     private void initUI() {
@@ -68,8 +69,8 @@ public class CustomerCreateShipmentPanel extends JPanel {
         int y = 0;
 
         // Sender
-        addRow(form, L, R, "Sender Name:",     senderNameField    = field(customer != null ? customer.getUsername() : ""), y++);
-        addRow(form, L, R, "Sender Phone:",    senderPhoneField   = field(customer != null ? customer.getPhone() : ""), y++);
+        addRow(form, L, R, "Sender Name:",     senderNameField    = field(""), y++);
+        addRow(form, L, R, "Sender Phone:",    senderPhoneField   = field(""), y++);
         addRow(form, L, R, "Sender Address:",  senderAddressField = field(""), y++);
 
         // Recipient
@@ -125,6 +126,48 @@ public class CustomerCreateShipmentPanel extends JPanel {
         // Actions
         createBtn.addActionListener(e -> handleCreateShipment());
         backBtn.addActionListener(e -> mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
+    }
+
+    // Autofill sender fields
+    private void autoFillSenderInfo() {
+        if (customer == null) return;
+
+        senderNameField.setText(safe(customer.getUsername()));
+        senderPhoneField.setText(safe(customer.getPhone()));
+        senderAddressField.setText(formatAddress(customer.getAddress()));
+    }
+
+    private String formatAddress(String raw) {
+        raw = safe(raw);
+        if (raw.isEmpty()) return "";
+
+        String[] p = raw.split("\\|");
+        String a1 = p.length > 0 ? p[0].trim() : "";
+        String a2 = p.length > 1 ? p[1].trim() : "";
+        String city = p.length > 2 ? p[2].trim() : "";
+        String state = p.length > 3 ? p[3].trim() : "";
+        String zip = p.length > 4 ? p[4].trim() : "";
+        String country = p.length > 5 ? p[5].trim() : "";
+
+        StringBuilder sb = new StringBuilder();
+        append(sb, a1);
+        append(sb, a2);
+        append(sb, city);
+        if (!state.equalsIgnoreCase("placeholder")) append(sb, state);
+        append(sb, zip);
+        append(sb, country);
+
+        return sb.toString();
+    }
+
+    private void append(StringBuilder sb, String part) {
+        if (part.isEmpty()) return;
+        if (sb.length() > 0) sb.append(", ");
+        sb.append(part);
+    }
+
+    private String safe(String s) {
+        return s == null ? "" : s.trim();
     }
 
     // ---------- helpers ----------

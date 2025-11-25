@@ -304,44 +304,81 @@ public class LoginPanel extends JPanel {
             return;
         }
 
-        // Try normal users first (customers, clerks, managers, maybe drivers)
+        // Reload users
         userController.reloadCustomers();
         Object user = userController.login(identifier, password);
 
+        // ================= CUSTOMER =================
         if (user instanceof Customer c) {
-            showMessage("Welcome, " + c.getUsername() + "!", new Color(0, 128, 0));
-            new Timer(700, e -> mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, c))) {{
+
+            boolean missingAddress =
+                    c.getAddress() == null ||
+                    c.getAddress().trim().isEmpty();
+
+            if (missingAddress) {
+                // Show warning message
+                showMessage(
+                        "Welcome, " + c.getUsername() + "! Please complete your address.",
+                        new Color(255, 140, 0)
+                );
+
+                // Send directly to Profile → Address tab
+                    new Timer(700, e -> mainFrame.switchPanel(
+                    new CustomerProfilePanel(
+                            mainFrame,
+                            c,
+                            mainFrame.getCustomerController(),
+                            CustomerProfilePanel.Tab.ADDRESS,
+                            true
+                    )
+            )) {{
                 setRepeats(false);
                 start();
             }};
+            } else {
+                // Normal login path
+                showMessage("Welcome, " + c.getUsername() + "!", new Color(0, 128, 0));
+                new Timer(700, e -> mainFrame.switchPanel(
+                        new CustomerDashboardPanel(mainFrame, c)
+                )) {{
+                    setRepeats(false);
+                    start();
+                }};
+            }
             return;
         }
 
+        // ================= CLERK =================
         if (user instanceof Clerk clerk) {
             showMessage("Welcome back, Clerk " + clerk.getName() + "!", new Color(0, 128, 0));
-            new Timer(700, e -> mainFrame.switchPanel(new ClerkDashboardPanel(mainFrame, clerk))) {{
+            new Timer(700, e -> mainFrame.switchPanel(
+                    new ClerkDashboardPanel(mainFrame, clerk)
+            )) {{
                 setRepeats(false);
                 start();
             }};
             return;
         }
 
+        // ================= MANAGER =================
         if (user instanceof Manager m) {
             showMessage("Welcome, Manager " + m.getName() + "!", new Color(0, 128, 0));
-            new Timer(700, e -> mainFrame.switchPanel(new ManagerDashboardPanel(mainFrame, m))) {{
+            new Timer(700, e -> mainFrame.switchPanel(
+                    new ManagerDashboardPanel(mainFrame, m)
+            )) {{
                 setRepeats(false);
                 start();
             }};
             return;
         }
 
-        // If your UserController ever returns Driver directly
+        // ================= DRIVER via UserController =================
         if (user instanceof Driver dFromUserController) {
             handleDriverLogin(dFromUserController, password);
             return;
         }
 
-        // Fallback: check DriverController list
+        // ================= DRIVER fallback via DriverController =================
         DriverController driverController = mainFrame.getDriverController();
 
         for (Driver d : driverController.getAllDrivers()) {
@@ -352,8 +389,9 @@ public class LoginPanel extends JPanel {
             }
         }
 
+        // ================= FAIL =================
         showMessage("Invalid credentials. Try again.", Color.RED);
-    }
+    } 
 
     /**
      * Shared logic for successful driver logins.
