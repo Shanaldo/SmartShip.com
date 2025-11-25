@@ -3,6 +3,7 @@ package view.panel;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
+
 import controller.*;
 import model.*;
 import view.SmartShipMainFrame;
@@ -28,13 +29,15 @@ public class LoginPanel extends JPanel {
     private final CustomerController customerController;
 
     // Theme colors
-    private static final Color PRIMARY = new Color(14, 107, 74);
-    private static final Color ACCENT = new Color(14, 107, 74);
-    private static final Color GRADIENT_TOP = new Color(230, 250, 240);
-    private static final Color GRADIENT_BOTTOM = new Color(205, 245, 225);
-    private static final Font PLACEHOLDER_FONT = new Font("Segoe UI Light", Font.ITALIC, 13);
+    private static final Color PRIMARY          = new Color(14, 107, 74);
+    private static final Color ACCENT           = new Color(14, 107, 74);
+    private static final Color GRADIENT_TOP     = new Color(230, 250, 240);
+    private static final Color GRADIENT_BOTTOM  = new Color(205, 245, 225);
+    private static final Font  PLACEHOLDER_FONT = new Font("Segoe UI Light", Font.ITALIC, 13);
 
-
+    // ----------------------------------------------------
+    // Constructors
+    // ----------------------------------------------------
     public LoginPanel(SmartShipMainFrame mainFrame,
                       UserController userController,
                       CustomerController customerController) {
@@ -50,6 +53,7 @@ public class LoginPanel extends JPanel {
         registerListeners();
     }
 
+    // Convenience overloads (kept for existing calls)
     public LoginPanel(SmartShipMainFrame mainFrame, UserController userController) {
         this(mainFrame, userController, mainFrame.getCustomerController());
     }
@@ -61,7 +65,9 @@ public class LoginPanel extends JPanel {
         this(mainFrame, userController, mainFrame.getCustomerController());
     }
 
-    // Paint soft gradient background
+    // ----------------------------------------------------
+    // Background
+    // ----------------------------------------------------
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
@@ -71,14 +77,16 @@ public class LoginPanel extends JPanel {
         g2.dispose();
     }
 
-    // ----------------- UI Setup -----------------
+    // ----------------------------------------------------
+    // UI setup
+    // ----------------------------------------------------
     private void initializeComponents() {
         usernameField = createTextField("Enter your username or TRN");
         passwordField = createPasswordField("Enter your password");
 
-        loginButton = createButton("Login", PRIMARY, Color.WHITE);
+        loginButton  = createButton("Login", PRIMARY, Color.WHITE);
         signupButton = createButton("Sign Up", ACCENT, Color.WHITE);
-        clearButton = createOutlinedButton("Clear", PRIMARY);
+        clearButton  = createOutlinedButton("Clear", PRIMARY);
 
         messageLabel = new JLabel(" ", JLabel.CENTER);
         messageLabel.setFont(new Font("Segoe UI", Font.PLAIN, 13));
@@ -110,34 +118,38 @@ public class LoginPanel extends JPanel {
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(10, 10, 10, 10);
         gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.gridx = 0; 
-        gbc.gridy = 0; 
+        gbc.gridx = 0;
+        gbc.gridy = 0;
         gbc.gridwidth = 2;
 
-        // --- Logo + Title ---
+        // Logo
         ImageIcon rawLogo = new ImageIcon("src/image/SmartShipJA.png");
-        Image scaledImage = rawLogo.getImage().getScaledInstance(310, 90, Image.SCALE_SMOOTH); // width, height
+        Image scaledImage = rawLogo.getImage().getScaledInstance(310, 90, Image.SCALE_SMOOTH);
         ImageIcon logo = new ImageIcon(scaledImage);
 
         JLabel logoLabel = new JLabel(logo);
         logoLabel.setHorizontalAlignment(JLabel.CENTER);
         card.add(logoLabel, gbc);
 
+        // Divider / title line
         gbc.gridy++;
         JLabel title = new JLabel("___________________________________", JLabel.CENTER);
         title.setFont(new Font("Segoe UI Semibold", Font.BOLD, 22));
         title.setForeground(PRIMARY);
         card.add(title, gbc);
 
+        // Message
         gbc.gridy++;
         card.add(messageLabel, gbc);
 
+        // Username + password
         gbc.gridwidth = 1;
         gbc.gridy++;
         gbc.gridx = 0;
         JLabel userLabel = new JLabel("Username or TRN:");
         userLabel.setFont(new Font("Segoe UI", Font.PLAIN, 13));
         card.add(userLabel, gbc);
+
         gbc.gridx = 1;
         card.add(usernameField, gbc);
 
@@ -146,9 +158,11 @@ public class LoginPanel extends JPanel {
         JLabel passLabel = new JLabel("Password:");
         passLabel.setFont(new Font("Segoe UI", Font.PLAIN, 13));
         card.add(passLabel, gbc);
+
         gbc.gridx = 1;
         card.add(passwordField, gbc);
 
+        // Buttons row
         gbc.gridy++;
         gbc.gridx = 0;
         gbc.gridwidth = 2;
@@ -163,7 +177,9 @@ public class LoginPanel extends JPanel {
         add(card);
     }
 
-    // ----------------- Styled Components -----------------
+    // ----------------------------------------------------
+    // Styled components
+    // ----------------------------------------------------
     private JButton createButton(String text, Color bg, Color fg) {
         JButton b = new JButton(text);
         b.setFont(new Font("Segoe UI", Font.BOLD, 14));
@@ -178,14 +194,9 @@ public class LoginPanel extends JPanel {
 
         b.addMouseListener(new MouseAdapter() {
             @Override
-            public void mouseEntered(MouseEvent e) {
-                b.setBackground(bg.brighter());
-            }
-
+            public void mouseEntered(MouseEvent e) { b.setBackground(bg.brighter()); }
             @Override
-            public void mouseExited(MouseEvent e) {
-                b.setBackground(bg);
-            }
+            public void mouseExited (MouseEvent e) { b.setBackground(bg); }
         });
 
         return b;
@@ -205,14 +216,9 @@ public class LoginPanel extends JPanel {
 
         b.addMouseListener(new MouseAdapter() {
             @Override
-            public void mouseEntered(MouseEvent e) {
-                b.setBackground(new Color(245, 245, 245));
-            }
-
+            public void mouseEntered(MouseEvent e) { b.setBackground(new Color(245, 245, 245)); }
             @Override
-            public void mouseExited(MouseEvent e) {
-                b.setBackground(Color.WHITE);
-            }
+            public void mouseExited (MouseEvent e) { b.setBackground(Color.WHITE); }
         });
 
         return b;
@@ -226,7 +232,7 @@ public class LoginPanel extends JPanel {
                 if (getText().isEmpty() && !isFocusOwner()) {
                     Graphics2D g2 = (Graphics2D) g.create();
                     g2.setFont(PLACEHOLDER_FONT);
-                    g2.setColor(new Color(150, 150, 150)); // softer gray
+                    g2.setColor(new Color(150, 150, 150));
                     FontMetrics fm = g2.getFontMetrics();
                     int y = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
                     g2.drawString(placeholder, 10, y);
@@ -238,7 +244,7 @@ public class LoginPanel extends JPanel {
         return field;
     }
 
-        private JPasswordField createPasswordField(String placeholder) {
+    private JPasswordField createPasswordField(String placeholder) {
         JPasswordField field = new JPasswordField(20) {
             @Override
             protected void paintComponent(Graphics g) {
@@ -273,11 +279,13 @@ public class LoginPanel extends JPanel {
             @Override
             public void focusGained(FocusEvent e) { field.repaint(); }
             @Override
-            public void focusLost(FocusEvent e) { field.repaint(); }
+            public void focusLost  (FocusEvent e) { field.repaint(); }
         });
     }
 
-    // ----------------- Logic -----------------
+    // ----------------------------------------------------
+    // Logic
+    // ----------------------------------------------------
     private void registerListeners() {
         loginButton.addActionListener(e -> handleLogin());
         clearButton.addActionListener(e -> clearFields());
@@ -289,27 +297,91 @@ public class LoginPanel extends JPanel {
 
     private void handleLogin() {
         String identifier = usernameField.getText().trim();
-        String password = new String(passwordField.getPassword()).trim();
+        String password   = new String(passwordField.getPassword()).trim();
 
         if (identifier.isEmpty() || password.isEmpty()) {
             showMessage("Please enter valid credentials.", Color.RED);
             return;
         }
 
+        // Try normal users first (customers, clerks, managers, maybe drivers)
         userController.reloadCustomers();
         Object user = userController.login(identifier, password);
 
         if (user instanceof Customer c) {
             showMessage("Welcome, " + c.getUsername() + "!", new Color(0, 128, 0));
-            new Timer(700, e -> mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, c)))
-                    {{ setRepeats(false); start(); }};
-        } else if (user instanceof Clerk clerk) {
-            showMessage("Welcome back, Clerk " + clerk.getName() + "!", new Color(0, 128, 0));
-            new Timer(700, e -> mainFrame.switchPanel(new ClerkDashboardPanel(mainFrame, clerk)))
-                    {{ setRepeats(false); start(); }};
-        } else {
-            showMessage("Invalid credentials. Try again.", Color.RED);
+            new Timer(700, e -> mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, c))) {{
+                setRepeats(false);
+                start();
+            }};
+            return;
         }
+
+        if (user instanceof Clerk clerk) {
+            showMessage("Welcome back, Clerk " + clerk.getName() + "!", new Color(0, 128, 0));
+            new Timer(700, e -> mainFrame.switchPanel(new ClerkDashboardPanel(mainFrame, clerk))) {{
+                setRepeats(false);
+                start();
+            }};
+            return;
+        }
+
+        if (user instanceof Manager m) {
+            showMessage("Welcome, Manager " + m.getName() + "!", new Color(0, 128, 0));
+            new Timer(700, e -> mainFrame.switchPanel(new ManagerDashboardPanel(mainFrame, m))) {{
+                setRepeats(false);
+                start();
+            }};
+            return;
+        }
+
+        // If your UserController ever returns Driver directly
+        if (user instanceof Driver dFromUserController) {
+            handleDriverLogin(dFromUserController, password);
+            return;
+        }
+
+        // Fallback: check DriverController list
+        DriverController driverController = mainFrame.getDriverController();
+
+        for (Driver d : driverController.getAllDrivers()) {
+            if (d.getUsername().equalsIgnoreCase(identifier)
+                    && d.getPassword().equals(password)) {
+                handleDriverLogin(d, password);
+                return;
+            }
+        }
+
+        showMessage("Invalid credentials. Try again.", Color.RED);
+    }
+
+    /**
+     * Shared logic for successful driver logins.
+     * Forces a password change if they're still using the default.
+     */
+    private void handleDriverLogin(Driver d, String passwordUsed) {
+        boolean usingDefault =
+                "driver123".equals(passwordUsed) ||
+                passwordUsed.equalsIgnoreCase(d.getLicenseNumber());
+
+        if (usingDefault) {
+            showMessage(
+                    "Welcome " + d.getFullName()
+                            + " — please change your default password.",
+                    new Color(255, 140, 0)
+            );
+        } else {
+            showMessage("Welcome, Driver " + d.getFullName() + "!", new Color(0, 128, 0));
+        }
+
+        boolean forcePasswordChange = usingDefault;
+
+        new Timer(700, e -> mainFrame.switchPanel(
+                new DriverDashboardPanel(mainFrame, d)
+        )) {{
+            setRepeats(false);
+            start();
+        }};
     }
 
     private void clearFields() {

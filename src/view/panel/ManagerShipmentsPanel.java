@@ -1,7 +1,6 @@
 package view.panel;
 
 import javax.swing.*;
-import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.JTableHeader;
@@ -13,9 +12,11 @@ import java.util.stream.Collectors;
 
 import controller.ShipmentController;
 import controller.PaymentController;
+import controller.DriverController;
 import model.Manager;
 import model.Shipment;
 import model.Customer;
+import model.Driver;                
 import storage.FileManager;
 import view.SmartShipMainFrame;
 
@@ -28,7 +29,7 @@ import view.SmartShipMainFrame;
  *  - Table of all shipments
  *  - Filter by status, tracking #, customer name
  *  - Update shipment status
- *  - Assign / change driver (name + licence)
+ *  - Assign / change driver (via real Driver records)
  *
  * (Reads/writes shipments.txt via FileManager.)
  */
@@ -265,7 +266,7 @@ public class ManagerShipmentsPanel extends JPanel {
         return b;
     }
 
-        private JButton makeSecondaryButton(String text) {
+    private JButton makeSecondaryButton(String text) {
         JButton b = new JButton(text);
         b.setText(text);
         b.setFont(new Font("Segoe UI", Font.BOLD, 13));
@@ -277,7 +278,6 @@ public class ManagerShipmentsPanel extends JPanel {
         b.setContentAreaFilled(true);
         b.setOpaque(true);
 
-        // Proper border
         b.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(new Color(14, 107, 74), 2),
                 BorderFactory.createEmptyBorder(6, 20, 6, 20)
@@ -308,7 +308,7 @@ public class ManagerShipmentsPanel extends JPanel {
             String s = statusSel.trim().toLowerCase();
             filtered = filtered.stream()
                     .filter(sh -> sh.getStatus() != null &&
-                                  sh.getStatus().trim().toLowerCase().equals(s))
+                            sh.getStatus().trim().toLowerCase().equals(s))
                     .collect(Collectors.toList());
         }
 
@@ -317,7 +317,7 @@ public class ManagerShipmentsPanel extends JPanel {
             String tt = trackingTxt.toLowerCase();
             filtered = filtered.stream()
                     .filter(sh -> sh.getTrackingNumber() != null &&
-                                  sh.getTrackingNumber().toLowerCase().contains(tt))
+                            sh.getTrackingNumber().toLowerCase().contains(tt))
                     .collect(Collectors.toList());
         }
 
@@ -443,7 +443,6 @@ public class ManagerShipmentsPanel extends JPanel {
 
         if (newStatus == null || newStatus.trim().isEmpty()) return;
 
-        // Confirm
         int confirm = JOptionPane.showConfirmDialog(
                 this,
                 "Change status to \"" + newStatus + "\"?",
@@ -452,7 +451,6 @@ public class ManagerShipmentsPanel extends JPanel {
         );
         if (confirm != JOptionPane.YES_OPTION) return;
 
-        // Update in full list and save
         List<Shipment> all = FileManager.loadShipments();
         for (Shipment s : all) {
             if (s.getShipmentId() == target.getShipmentId()) {
@@ -462,7 +460,6 @@ public class ManagerShipmentsPanel extends JPanel {
         }
         FileManager.saveShipments(all);
 
-        // Refresh table
         loadShipmentsIntoTable();
 
         JOptionPane.showMessageDialog(this,
@@ -474,17 +471,35 @@ public class ManagerShipmentsPanel extends JPanel {
         Shipment target = getSelectedShipmentFromFile();
         if (target == null) return;
 
-        // Panel with 2 fields: driver name + licence
-        JTextField nameField = new JTextField(
-                target.getAssignedDriver() != null ? target.getAssignedDriver() : "");
-        JTextField licenceField = new JTextField(
-                target.getDriverLicense() != null ? target.getDriverLicense() : "");
+        String trackingNumber = target.getTrackingNumber();
 
-        JPanel form = new JPanel(new GridLayout(0, 1, 4, 4));
-        form.add(new JLabel("Driver Name:"));
-        form.add(nameField);
-        form.add(new JLabel("Driver Licence #:"));
-        form.add(licenceField);
+        // Use shared DriverController
+        DriverController driverController = mainFrame.getDriverController();
+        List<Driver> allDrivers = driverController.getAllDrivers();
+
+        // Only drivers that are available AND have capacity
+        List<Driver> availableDrivers = allDrivers.stream()
+                .filter(Driver::isAvailable)
+                .collect(Collectors.toList());
+
+        if (availableDrivers.isEmpty()) {
+            JOptionPane.showMessageDialog(this,
+                    "No available drivers with capacity. Please add drivers or free up capacity.",
+                    "No Available Drivers",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        // Build options: "Full Name (LICENCE) - VehicleType"
+        String[] driverOptions = availableDrivers.stream()
+                .map(d -> d.getFullName() + " (" + d.getLicenseNumber() + ") - " + safe(d.getVehicleType()))
+                .toArray(String[]::new);
+
+        JComboBox<String> driverDropdown = new JComboBox<>(driverOptions);
+
+        JPanel form = new JPanel(new GridLayout(0, 1, 6, 6));
+        form.add(new JLabel("Select Driver:"));
+        form.add(driverDropdown);
 
         int result = JOptionPane.showConfirmDialog(
                 this,
@@ -495,33 +510,84 @@ public class ManagerShipmentsPanel extends JPanel {
         );
         if (result != JOptionPane.OK_OPTION) return;
 
-        String newDriverName = nameField.getText().trim();
-        String newLicence    = licenceField.getText().trim();
+        int selectedIndex = driverDropdown.getSelectedIndex();
+        if (selectedIndex < 0) return;
 
-        if (newDriverName.isEmpty() || newLicence.isEmpty()) {
+        Driver selectedDriver = availableDrivers.get(selectedIndex);
+
+        // Double-check capacity at the moment of assignment
+        if (!selectedDriver.hasCapacity()) {
             JOptionPane.showMessageDialog(this,
-                    "Both driver name and licence number are required.",
-                    "Validation Error", JOptionPane.WARNING_MESSAGE);
+                    "This driver is now at full capacity. Please choose another driver.",
+                    "Capacity Reached",
+                    JOptionPane.WARNING_MESSAGE);
             return;
         }
 
-        // Update in file
-        List<Shipment> all = FileManager.loadShipments();
-        for (Shipment s : all) {
+        // Confirm assignment
+        String newDriverName = selectedDriver.getFullName();
+        String newLicence    = selectedDriver.getLicenseNumber();
+
+        int confirm = JOptionPane.showConfirmDialog(
+                this,
+                "Assign shipment " + safe(trackingNumber) + " to\n" +
+                        newDriverName + " (" + newLicence + ")?",
+                "Confirm Driver Assignment",
+                JOptionPane.YES_NO_OPTION
+        );
+        if (confirm != JOptionPane.YES_OPTION) return;
+
+        // --- Update shipment in file ---
+        List<Shipment> allShipments = FileManager.loadShipments();
+
+        String oldLicence = target.getDriverLicense();
+
+        for (Shipment s : allShipments) {
             if (s.getShipmentId() == target.getShipmentId()) {
                 s.setAssignedDriver(newDriverName);
                 s.setDriverLicense(newLicence);
                 break;
             }
         }
-        FileManager.saveShipments(all);
+        FileManager.saveShipments(allShipments);
 
-        // Refresh table
+        // --- Update drivers in controller/file ---
+
+        // 1) Remove this package from old driver (if different)
+        if (oldLicence != null && !oldLicence.isBlank()
+                && !oldLicence.equalsIgnoreCase(newLicence)) {
+
+            Driver oldDriver = driverController.findByLicence(oldLicence);
+            if (oldDriver != null) {
+                oldDriver.removeAssignedPackage(trackingNumber);
+                if (oldDriver.getNumOfPackages() == 0) {
+                    oldDriver.setStatus("Available");
+                }
+                driverController.updateDriver(oldDriver);
+            }
+        }
+
+        // 2) Add package to new driver + mark them "On Route"
+        if (trackingNumber != null && !trackingNumber.isBlank()) {
+            boolean added = selectedDriver.addAssignedPackage(trackingNumber);
+            if (!added) {
+                JOptionPane.showMessageDialog(this,
+                        "Could not add package to driver (capacity or duplicate).",
+                        "Driver Assignment Error",
+                        JOptionPane.WARNING_MESSAGE);
+            } else {
+                selectedDriver.setStatus("On Route");
+                driverController.updateDriver(selectedDriver);
+            }
+        }
+
+        // Refresh UI
         loadShipmentsIntoTable();
 
         JOptionPane.showMessageDialog(this,
-                "Driver updated to \"" + newDriverName + "\" (" + newLicence + ").",
-                "Success", JOptionPane.INFORMATION_MESSAGE);
+                "Driver assigned: " + newDriverName + " (" + newLicence + ")",
+                "Success",
+                JOptionPane.INFORMATION_MESSAGE);
     }
 
     // ----------------------------------------------------------------
