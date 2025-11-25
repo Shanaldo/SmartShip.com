@@ -261,35 +261,42 @@ public class Shipment implements Serializable {
      * NOTE: driverLicense is appended at the end to avoid breaking older indexes.
      */
     public String toCSV() {
-        SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss");
-        String dateTimeStr = (paymentDate != null) ? df.format(paymentDate) : "";
-
         return String.join(",",
-                String.valueOf(shipmentId),
-                safe(customer != null ? customer.getUsername() : ""),
-                safe(senderName),
-                safe(senderPhone),
-                safe(senderAddress),
-                safe(recipientName),
-                safe(recipientPhone),
-                safe(recipientAddress),
-                String.valueOf(weight),
-                String.valueOf(length),
-                String.valueOf(width),
-                String.valueOf(height),
-                String.valueOf(distance),
-                safe(type),
-                safe(zone),
-                safe(status),
-                safe(assignedDriver),
-                safe(trackingNumber),
-                String.valueOf(amountPaid),
-                dateTimeStr,
-                safe(driverLicense) // NEW extra column at the end
+            String.valueOf(getShipmentId()),
+            safe(getCustomer() != null ? getCustomer().getUsername() : ""),
+            safe(getSenderName()),
+            safe(getSenderPhone()),
+            safe(getSenderAddress()),
+            safe(getRecipientName()),
+            safe(getRecipientPhone()),
+            safe(getRecipientAddress()),
+            String.valueOf(getWeight()),
+            String.valueOf(getLength()),
+            String.valueOf(getWidth()),
+            String.valueOf(getHeight()),
+            String.valueOf(getDistance()),
+            safe(getType()),
+            safe(getZone()),
+            safe(getStatus()),
+
+       
+            safe(getAssignedDriver()),
+            safe(getTrackingNumber()),
+
+            String.valueOf(getAmountPaid()),
+            formatDate(getPaymentDate()),
+
+    
+            safe(getDriverLicense())
         );
     }
 
-    private String safe(String val) {
-        return val == null ? "" : val.replace(",", " ");
+    private String safe(String s) {
+        return s == null ? "" : s.replace(",", " ");
+    }
+
+    private String formatDate(Date date) {
+        if (date == null) return "";
+        return new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss").format(date);
     }
 }
