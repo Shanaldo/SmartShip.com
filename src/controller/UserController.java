@@ -7,13 +7,15 @@ import model.Customer;
 import model.Clerk;
 import model.Manager;
 import storage.FileManager;
+import storage.CustomerDAO;
+import storage.ClerkDAO;
 
 /**
  * UserController
  *
  * Manages customer, clerk, and manager accounts and login operations.
  * Allows login using either TRN or username (and ID for staff).
- * Works entirely with plain-text passwords (for simplicity).
+ * Customers are DB-backed via CustomerDAO, with file as a backup.
  */
 public class UserController {
 
@@ -22,24 +24,38 @@ public class UserController {
     private final List<Clerk> clerks;
     private final List<Manager> managers;
 
+    // DAOs (DB-backed)
+    private final CustomerDAO customerDAO;
+    private final ClerkDAO clerkDAO;
+
     /**
-     * Loads all users from file (where applicable) and initializes default staff.
+     * Loads all users from storage and initializes default staff.
      */
     public UserController() {
-        // Customers are persisted via FileManager
-        this.customers = new CopyOnWriteArrayList<>(FileManager.loadCustomers());
+        // ---------- CUSTOMERS FROM DATABASE ----------
+        this.customerDAO = new CustomerDAO();
+        List<Customer> loadedCustomers;
+        try {
+            loadedCustomers = customerDAO.findAll();
+        } catch (Exception ex) {
+            loadedCustomers = new ArrayList<>();
+        }
+        this.customers = new CopyOnWriteArrayList<>(loadedCustomers);
+        // keep file as backup copy
+        FileManager.saveCustomers(loadedCustomers);
 
-        // Clerks are also persisted; if none found, we add a default admin clerk
+        // ---------- CLERKS FROM DATABASE ----------
+        this.clerkDAO = new ClerkDAO();
         List<Clerk> loadedClerks;
         try {
-            loadedClerks = FileManager.loadClerks();
+            loadedClerks = clerkDAO.findAll();
         } catch (Exception ex) {
             loadedClerks = new ArrayList<>();
         }
         this.clerks = new CopyOnWriteArrayList<>(loadedClerks);
 
-        // Managers – for now just default in-memory manager
-        this.managers  = new CopyOnWriteArrayList<>();
+        // ---------- MANAGERS (still in-memory only) ----------
+        this.managers = new CopyOnWriteArrayList<>();
 
         // === Ensure default Clerk (system bootstrap account) ===
         if (clerks.isEmpty()) {
@@ -50,19 +66,22 @@ public class UserController {
             defaultClerk.setName("System Clerk");
             defaultClerk.setStatus("Active");
 
-            clerks.add(defaultClerk);
-            saveClerks();
-
-            log("Created default system clerk: " + defaultClerk.getUsername());
+            boolean okDb = clerkDAO.insert(defaultClerk);
+            if (okDb) {
+                clerks.add(defaultClerk);
+                saveClerks(); 
+                log("Created default system clerk (DB): " + defaultClerk.getUsername());
+            } else {
+                log("Failed to insert default clerk into DB.");
+            }
         }
-
 
         // === Default Manager ===
         Manager defaultManager = new Manager("M001", "manager", "manager123", "System Manager");
         managers.add(defaultManager);
 
-        log("Loaded " + customers.size() + " customer(s) from file.");
-        log("Loaded " + clerks.size()    + " clerk(s).");
+        log("Loaded " + customers.size() + " customer(s) from DB.");
+        log("Loaded " + clerks.size()    + " clerk(s) from DB.");
         log("Loaded " + managers.size()  + " manager(s).");
     }
 
@@ -82,19 +101,26 @@ public class UserController {
         String id  = identifier.trim();
         String pwd = password.trim();
 
-        // === Try Customer login (username OR TRN) ===
+        // === 0) Try CUSTOMER login directly from DATABASE ===
+        Customer dbCustomer = customerDAO.findByLogin(id, pwd);
+        if (dbCustomer != null) {
+            log("Customer login success (DB): " + dbCustomer.getUsername());
+            return dbCustomer;
+        }
+
+        // === 1) (Optional) fallback to in-memory/file customers ===
         for (Customer c : customers) {
             boolean matchesId =
                     c.getTrn().equalsIgnoreCase(id) ||
                     c.getUsername().equalsIgnoreCase(id);
 
             if (matchesId && c.getPassword().equals(pwd)) {
-                log("Customer login success: " + c.getUsername());
+                log("Customer login success (MEMORY/FILE): " + c.getUsername());
                 return c;
             }
         }
 
-        // === Try Manager login (username OR managerId) ===
+        // === 2) Try Manager login (username OR managerId) ===
         for (Manager manager : managers) {
             boolean matchesId =
                     manager.getUsername().equalsIgnoreCase(id) ||
@@ -106,7 +132,7 @@ public class UserController {
             }
         }
 
-        // === Try Clerk login (username OR clerkId) ===
+        // === 3) Try Clerk login (username OR clerkId) - from in-memory list (DB-backed) ===
         for (Clerk clerk : clerks) {
             boolean matchesId =
                     clerk.getUsername().equalsIgnoreCase(id) ||
@@ -123,72 +149,99 @@ public class UserController {
     }
 
     // =====================================================
-    // CUSTOMERS
+    // CUSTOMERS (DB-BACKED)
     // =====================================================
 
     /**
      * Adds a new customer if TRN and username are unique.
+     * Writes to DB first (via CustomerDAO), then memory + file backup.
      */
     public synchronized boolean addCustomer(Customer customer) {
         if (customer == null || isEmpty(customer.getTrn()) || isEmpty(customer.getUsername())) {
             return false;
         }
 
+        // Check against in-memory list (which mirrors DB)
         if (trnExists(customer.getTrn())) {
             log("TRN already exists: " + customer.getTrn());
             return false;
         }
 
-        if (customerUsernameExists(customer.getUsername())) {
-            log("Customer username already exists: " + customer.getUsername());
+        // Default status if missing
+        if (customer.getStatus() == null || customer.getStatus().trim().isEmpty()) {
+            customer.setStatus("Active");
+        }
+
+        // 1) write to DB
+        boolean okDb = customerDAO.insert(customer);
+        if (!okDb) {
+            log("Failed to insert customer into DB: " + customer.getUsername());
             return false;
         }
 
+        // 2) memory + backup file
         customers.add(customer);
-       
         saveCustomers();
-        log("Customer added: " + customer.getUsername());
+        log("Customer added (DB): " + customer.getUsername());
         return true;
     }
 
     /**
-     * Updates an existing customer (matched by username).
+     * Updates an existing customer (matched by customer_id in DB).
+     * Writes to DB via CustomerDAO, then refreshes in-memory list + file backup.
      */
     public synchronized boolean updateCustomer(Customer updated) {
-        if (updated == null || isEmpty(updated.getUsername())) return false;
+        if (updated == null) return false;
+        if (updated.getCustomerId() == null || updated.getCustomerId().trim().isEmpty()) {
+            // We need customer_id for the DB update to be reliable
+            log("updateCustomer: missing customer_id for " + updated.getUsername());
+            return false;
+        }
 
+        // 1) Update in DB (full row: username, email, phone, address, status, password, trn)
+        boolean okDb = customerDAO.update(updated);
+        if (!okDb) {
+            log("updateCustomer: DB update failed for " + updated.getUsername());
+            return false;
+        }
+
+        // 2) Update in-memory list
         boolean found = false;
         for (int i = 0; i < customers.size(); i++) {
             Customer c = customers.get(i);
-            if (c.getUsername().equalsIgnoreCase(updated.getUsername())) {
+            if (updated.getCustomerId().equalsIgnoreCase(c.getCustomerId())) {
                 customers.set(i, updated);
                 found = true;
                 break;
             }
         }
 
-        if (found) {
+        // If not found in memory (for some weird reason), we just reload from DB
+        if (!found) {
+            reloadCustomers();
+        } else {
+            // 3) Save backup file
             saveCustomers();
-            log("Customer updated: " + updated.getUsername());
         }
-        return found;
+
+        log("Customer updated (DB + memory + file): " + updated.getUsername());
+        return true;
     }
 
     /**
-     * Removes a customer by username (or TRN).
+     * Removes a customer by TRN – LEGACY.
      */
     public synchronized boolean removeCustomer(String identifier) {
         if (isEmpty(identifier)) return false;
         String id = identifier.trim();
 
         boolean removed = customers.removeIf(c ->
-                c.getUsername().equalsIgnoreCase(id) ||
                 c.getTrn().equalsIgnoreCase(id)
         );
 
         if (removed) {
             saveCustomers();
-            log("Customer removed: " + identifier);
+            log("Customer removed (memory/file only): " + identifier);
         }
         return removed;
     }
@@ -209,14 +262,18 @@ public class UserController {
         return new ArrayList<>(customers);
     }
 
+    /**
+     * Reload customers from DB and refresh file backup.
+     */
     public synchronized void reloadCustomers() {
         customers.clear();
-        customers.addAll(FileManager.loadCustomers());
-        log("Reloaded " + customers.size() + " customer(s) from file.");
+        customers.addAll(customerDAO.findAll());
+        saveCustomers();
+        log("Reloaded " + customers.size() + " customer(s) from DB.");
     }
 
-    /// =====================================================
-    // CLERKS
+    // =====================================================
+    // CLERKS (DB-backed via ClerkDAO + file backup)
     // =====================================================
 
     /**
@@ -238,9 +295,17 @@ public class UserController {
             clerk.setClerkId(generateNextClerkId());
         }
 
+        // 1) Insert into DB
+        if (!clerkDAO.insert(clerk)) {
+            log("DB insert failed for clerk: " + clerk.getUsername());
+            return false;
+        }
+
+        // 2) Keep in-memory + file backup in sync
         clerks.add(clerk);
         saveClerks();
-        log("Clerk added: " + clerk.getUsername() + " (" + clerk.getClerkId() + ")");
+
+        log("Clerk added (DB): " + clerk.getUsername() + " (" + clerk.getClerkId() + ")");
         return true;
     }
 
@@ -259,6 +324,14 @@ public class UserController {
                 if (isEmpty(updated.getClerkId())) {
                     updated.setClerkId(c.getClerkId());
                 }
+
+                // First update DB
+                if (!clerkDAO.update(updated)) {
+                    log("DB update failed for clerk: " + updated.getUsername());
+                    return false;
+                }
+
+                // Then in-memory
                 clerks.set(i, updated);
                 found = true;
                 break;
@@ -267,7 +340,7 @@ public class UserController {
 
         if (found) {
             saveClerks();
-            log("Clerk updated: " + updated.getUsername());
+            log("Clerk updated (DB): " + updated.getUsername());
         }
         return found;
     }
@@ -279,16 +352,32 @@ public class UserController {
         if (isEmpty(identifier)) return false;
         String id = identifier.trim();
 
-        boolean removed = clerks.removeIf(c ->
-                id.equalsIgnoreCase(c.getClerkId()) ||
-                id.equalsIgnoreCase(c.getUsername())
-        );
-
-        if (removed) {
-            saveClerks();
-            log("Clerk removed: " + identifier);
+        // 1) Find the clerk in memory by id OR username
+        Clerk target = null;
+        for (Clerk c : clerks) {
+            if ((c.getClerkId() != null && id.equalsIgnoreCase(c.getClerkId())) ||
+                (c.getUsername() != null && id.equalsIgnoreCase(c.getUsername()))) {
+                target = c;
+                break;
+            }
         }
-        return removed;
+
+        if (target == null) {
+            log("Clerk not found: " + identifier);
+            return false;
+        }
+
+        // 2) Delete from DB using clerkId
+        if (!clerkDAO.delete(target.getClerkId())) {
+            log("DB delete failed for clerk: " + target.getClerkId());
+            return false;
+        }
+
+        // 3) Remove from in-memory list and update backup file
+        clerks.remove(target);
+        saveClerks();
+        log("Clerk removed (DB): " + identifier);
+        return true;
     }
 
     public List<Clerk> getAllClerks() {

@@ -3,114 +3,107 @@ package controller;
 import model.Customer;
 import model.Shipment;
 import storage.FileManager;
+import storage.ShipmentDAO;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.function.Consumer;
 
-/**
- * ShipmentController
- * ------------------
- * Handles creation, storage, and retrieval of Shipment records.
- * Uses FileManager for file-based persistence (shipments.txt).
- */
 public class ShipmentController {
 
-    private static ShipmentController instance; // Singleton reference
-    private final List<Shipment> shipments;
+    private static ShipmentController instance;
 
-    // Private constructor (Singleton pattern)
+    private final List<Shipment> shipments;
+    private final ShipmentDAO shipmentDAO;
+
     public ShipmentController() {
-        this.shipments = FileManager.loadShipments(); // static method
+        this.shipments   = new ArrayList<>();
+        this.shipmentDAO = new ShipmentDAO();
+        reload();   // load from DB on startup
     }
 
-    /** Singleton accessor */
-    public static ShipmentController getInstance() {
+    public static synchronized ShipmentController getInstance() {
         if (instance == null) {
             instance = new ShipmentController();
         }
         return instance;
     }
 
-    /**
-     * Adds a new shipment and saves it to file.
-     * @return true if added successfully
-     */
+    // -------------------------------------------------
+    // CREATE
+    // -------------------------------------------------
+    /** Create new shipment: DB first, then reload + backup file. */
     public boolean addShipment(Shipment shipment) {
         if (shipment == null) return false;
 
-        // Auto-generate an ID if missing
-        if (shipment.getShipmentId() <= 0) {
-            shipment.setShipmentId(getNextId());
+        boolean okDb = shipmentDAO.insert(shipment);
+        if (!okDb) {
+            System.out.println("[ShipmentController] Failed to insert shipment into database.");
+            return false;
         }
 
-        shipments.add(shipment);
-        FileManager.saveShipments(shipments);
+        // reload from DB so we have the DB-generated ID, etc.
+        reload();
         return true;
     }
 
-    /**
-     * Get all shipments belonging to a specific customer (from in-memory list).
-     */
+    // -------------------------------------------------
+    // READ
+    // -------------------------------------------------
+    /** All shipments for a specific customer (by customer_id). */
     public List<Shipment> getShipmentsByCustomer(Customer customer) {
         if (customer == null) return Collections.emptyList();
+        reload(); // making sure we have fresh data
 
-        List<Shipment> results = new ArrayList<>();
+        String cid = customer.getCustomerId();
+        if (cid == null) return Collections.emptyList();
+
+        List<Shipment> result = new ArrayList<>();
         for (Shipment s : shipments) {
-            if (s.getCustomer() != null &&
-                s.getCustomer().getUsername().equalsIgnoreCase(customer.getUsername())) {
-                results.add(s);
+            String sCid = s.getCustomerIdForDb();
+            if (sCid != null && sCid.equalsIgnoreCase(cid)) {
+                result.add(s);
             }
         }
-        return results;
+        return result;
     }
 
-    /**
-     * Get all shipments in the system (copy of in-memory list).
-     */
+    /** All shipments in system (copy). */
     public List<Shipment> getAllShipments() {
         return new ArrayList<>(shipments);
     }
 
-    /**
-     * Find a shipment by its tracking number (case-insensitive).
-     * Loads the latest shipments from file to ensure data is current.
-     */
+    /** Find shipment by tracking number (case-insensitive). */
     public Shipment findShipmentByTracking(String trackingNumber) {
         if (trackingNumber == null || trackingNumber.isBlank()) return null;
 
-        // Always load from file (ensures latest data after payments etc.)
-        List<Shipment> fresh = FileManager.loadShipments();
-
-        for (Shipment s : fresh) {
+        String t = trackingNumber.trim();
+        for (Shipment s : shipments) {
             if (s.getTrackingNumber() != null &&
-                s.getTrackingNumber().equalsIgnoreCase(trackingNumber.trim())) {
+                s.getTrackingNumber().equalsIgnoreCase(t)) {
                 return s;
             }
         }
         return null;
     }
 
-    /**
-     * Find a shipment by its unique ID.
-     * First check the in-memory list; if missing, fallback to fresh file scan (handles external updates).
-     */
+    /** Find by numeric shipment_id. */
     public Shipment getShipmentById(int id) {
         for (Shipment s : shipments) {
             if (s.getShipmentId() == id) {
                 return s;
             }
         }
-        // Fallback: look in file in case memory is stale
-        List<Shipment> fresh = FileManager.loadShipments();
-        for (Shipment s : fresh) {
-            if (s.getShipmentId() == id) return s;
-        }
         return null;
     }
 
-    /**
-     * Updates an existing shipment (by ID) in memory and persists to file.
-     */
+    // -------------------------------------------------
+    // GENERIC UPDATE (still file + memory; used rarely)
+    // -------------------------------------------------
     public void updateShipment(Shipment updatedShipment) {
+        if (updatedShipment == null) return;
+
         boolean updated = false;
         for (int i = 0; i < shipments.size(); i++) {
             if (shipments.get(i).getShipmentId() == updatedShipment.getShipmentId()) {
@@ -121,80 +114,87 @@ public class ShipmentController {
         }
 
         if (updated) {
-            FileManager.saveShipments(shipments);
+            FileManager.saveShipments(shipments); // backup only
         } else {
-            System.err.println("Shipment not found for update: ID=" + updatedShipment.getShipmentId());
+            System.err.println("[ShipmentController] Shipment not found for update: ID=" +
+                    updatedShipment.getShipmentId());
         }
     }
 
+    // -------------------------------------------------
+    // STATUS UPDATE → DB
+    // -------------------------------------------------
     /**
-     * Convenience: update any shipment (by numeric ID or tracking number) with a mutator, persist, then reload.
-     * Returns the updated shipment (fresh from disk) or null if not found.
-     */
-    public Shipment updateShipmentByIdOrTracking(String idOrTracking, java.util.function.Consumer<Shipment> mutator) {
-        if (idOrTracking == null || idOrTracking.isBlank() || mutator == null) return null;
-
-        // Load fresh list to guarantee we edit the latest state
-        List<Shipment> fresh = FileManager.loadShipments();
-        Shipment target = null;
-
-        // Try parse as ID
-        try {
-            int id = Integer.parseInt(idOrTracking.trim());
-            for (Shipment s : fresh) {
-                if (s.getShipmentId() == id) { target = s; break; }
-            }
-        } catch (NumberFormatException ignore) {
-            // Not a numeric ID; fall through to tracking lookup
-        }
-
-        if (target == null) {
-            for (Shipment s : fresh) {
-                if (s.getTrackingNumber() != null && s.getTrackingNumber().equalsIgnoreCase(idOrTracking.trim())) {
-                    target = s; break;
-                }
-            }
-        }
-
-        if (target == null) return null;
-
-        // Apply change and persist
-        mutator.accept(target);
-        FileManager.saveShipments(fresh);
-
-        // Keep in-memory list in sync
-        reload();
-
-        // Return updated copy (fresh read)
-        if (target.getTrackingNumber() != null) {
-            return findShipmentByTracking(target.getTrackingNumber());
-        }
-        return getShipmentById(target.getShipmentId());
-    }
-
-    /**
-     * Convenience: set status by ID or Tracking (e.g., "Paid", "Processed") and persist. Returns updated shipment or null.
+     * Update status by shipment ID or tracking number.
+     * Writes to DB (ShipmentDAO.updateStatus) then reloads and returns updated Shipment.
      */
     public Shipment updateShipmentStatusByIdOrTracking(String idOrTracking, String newStatus) {
-        return updateShipmentByIdOrTracking(idOrTracking, s -> s.setStatus(newStatus));
-    }
+        if (idOrTracking == null || idOrTracking.isBlank()) return null;
+        if (newStatus == null || newStatus.trim().isEmpty()) return null;
 
-    /**
-     * Generates the next shipment ID based on the current list.
-     */
-    private int getNextId() {
-        int max = 0;
-        for (Shipment s : shipments) {
-            if (s.getShipmentId() > max) max = s.getShipmentId();
+        String trimmed = idOrTracking.trim();
+        boolean okDb = false;
+        Integer id = null;
+
+        // Try numeric ID first
+        try {
+            id = Integer.parseInt(trimmed);
+            okDb = shipmentDAO.updateStatus(id, newStatus.trim());
+        } catch (NumberFormatException ignored) {
+            // not an int → treat as tracking
         }
-        return max + 1;
+
+        // If not numeric, treat as tracking number
+        if (!okDb && id == null) {
+            // reload because we need current list to find the ID
+            reload();
+            Shipment byTracking = findShipmentByTracking(trimmed);
+            if (byTracking == null) return null;
+
+            id = byTracking.getShipmentId();
+            okDb = shipmentDAO.updateStatus(id, newStatus.trim());
+        }
+
+        if (!okDb || id == null) {
+            System.out.println("[ShipmentController] Failed to update status in DB for: " + idOrTracking);
+            return null;
+        }
+
+        // DB updated → reload into memory + file backup
+        reload();
+
+        return getShipmentById(id);
     }
 
-    /**
-     * Refresh shipment list from file.
+    // -------------------------------------------------
+    // DRIVER ASSIGNMENT → DB
+    // -------------------------------------------------
+    /*
+     * Assign driver to shipment (DB + reload).
      */
+    public boolean assignDriverToShipment(int shipmentId, String driverId, String driverName) {
+        boolean okDb = shipmentDAO.assignDriver(shipmentId, driverId, driverName);
+        if (!okDb) {
+            System.out.println("[ShipmentController] Failed to assign driver in DB for shipment " + shipmentId);
+            return false;
+        }
+
+        // keep memory + backup in sync
+        reload();
+        return true;
+    }
+
+    // (DriverController already calls ShipmentDAO.clearDriver directly.)
+
+    // -------------------------------------------------
+    // RELOAD
+    // -------------------------------------------------
+    /** Reloads shipments from DB and rewrites backup file. */
     public void reload() {
         shipments.clear();
-        shipments.addAll(FileManager.loadShipments());
+        shipments.addAll(shipmentDAO.findAll());
+        FileManager.saveShipments(shipments);   // backup
+        System.out.println("[ShipmentController] Reloaded "
+                + shipments.size() + " shipment(s) from database.");
     }
 }

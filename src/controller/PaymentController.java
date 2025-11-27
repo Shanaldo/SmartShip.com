@@ -1,9 +1,13 @@
 package controller;
 
-import model.*;
+import model.Customer;
+import model.Payment;
+import model.Shipment;
+import storage.CustomerDAO;
 import storage.FileManager;
-import storage.ReceiptGenerator;
 import storage.InvoiceGenerator;
+import storage.PaymentDAO;
+import storage.ReceiptGenerator;
 
 import javax.swing.*;
 import java.time.LocalDateTime;
@@ -13,9 +17,14 @@ import java.util.*;
  * PaymentController
  * -----------------
  * Handles invoice creation, quoting, and payment processing.
- * - Use quote(...) to compute charges (single source of truth).
+ * - Use quote(...) to compute charges (storing to the database).
  * - Clerks can create invoices (Unpaid) via createOrUpdateInvoiceFor(...).
- * - Customers can complete payments (Completed) via processPayment(...).
+ * - Customers/clerks can complete payments via processPayment(...).
+ *
+ * Now:
+ *  - We keep all legacy file storage (payments.txt) for compatibility.
+ *  - ALSO mirrors all payments into MySQL via PaymentDAO.
+ *  - Refreshes Customer from DB before generating invoice (so TRN/email/phone are filled).
  */
 public class PaymentController {
 
@@ -43,6 +52,9 @@ public class PaymentController {
     );
 
     private final List<String> paymentHistory = new ArrayList<>();
+
+    // DB access for payments
+    private final PaymentDAO paymentDAO = new PaymentDAO();
 
     // =========================
     // QUOTING
@@ -80,7 +92,7 @@ public class PaymentController {
         for (Shipment s : fresh) {
             boolean match =
                     String.valueOf(s.getShipmentId()).equalsIgnoreCase(idOrTracking.trim()) ||
-                    (s.getTrackingNumber() != null && s.getTrackingNumber().equalsIgnoreCase(idOrTracking.trim()));
+                            (s.getTrackingNumber() != null && s.getTrackingNumber().equalsIgnoreCase(idOrTracking.trim()));
             if (match) return quote(s);
         }
         return 0.0;
@@ -89,14 +101,39 @@ public class PaymentController {
     // =========================
     // INVOICING
     // =========================
+    /**
+     * Create or update an UNPAID invoice for the given shipment.
+     *
+     * - Updates/creates a Payment record in:
+     *      1) payments.txt (legacy)
+     *      2) payments table (via PaymentDAO)
+     * - Generates/updates the invoice text file.
+     *
+     * @return Payment object (from file side) mainly for compatibility.
+     */
     public Payment createOrUpdateInvoiceFor(Customer customer, Shipment shipment) {
         if (customer == null || shipment == null) return null;
+
+        // ---- Refresh full Customer from DB so TRN/email/phone are not null ----
+        try {
+            CustomerDAO cdao = new CustomerDAO();
+            String dbCustomerId = shipment.getCustomerIdForDb();
+            if (dbCustomerId != null && !dbCustomerId.isBlank()) {
+                Customer dbCustomer = cdao.findById(dbCustomerId);
+                if (dbCustomer != null) {
+                    customer = dbCustomer;
+                }
+            }
+        } catch (Exception ex) {
+            System.out.println("[PaymentController] Could not refresh customer from DB: " + ex.getMessage());
+        }
 
         String trn = customer.getTrn();
         String shipmentKey = String.valueOf(shipment.getShipmentId());
         double amount = quote(shipment);
-        List<Payment> payments = FileManager.loadPayments();
 
+        // ---- 1) FILE-BASED invoice record (payments.txt) ----
+        List<Payment> payments = FileManager.loadPayments();
         Payment target = null;
         for (Payment p : payments) {
             if (p.getCustomerTrn() != null &&
@@ -122,15 +159,49 @@ public class PaymentController {
             FileManager.appendPayment(target);
         } else {
             target.setAmount(amount);
+            target.setStatus("Unpaid");
+            target.setMethod("—");
+            target.setDateTime(LocalDateTime.now());
             FileManager.savePayments(payments);
         }
 
-        // Generate Invoice File
+        // ---- 2) DB MIRROR: payments table ----
+        mirrorPaymentToDbAsUnpaid(trn, shipmentKey, amount);
+
+        // ---- 3) Generate / update invoice text file ----
         InvoiceGenerator.generateInvoice(customer, shipment, amount);
 
         paymentHistory.add("[Invoice Created/Updated] TRN=" + trn +
                 ", Shipment=" + shipmentKey + ", Amount=$" + amount);
         return target;
+    }
+
+    private void mirrorPaymentToDbAsUnpaid(String trn, String shipmentKey, double amount) {
+        try {
+            // Try to find an existing invoice for this shipment
+            Payment dbExisting = paymentDAO.findLatestForShipment(shipmentKey);
+            if (dbExisting == null || "Completed".equalsIgnoreCase(dbExisting.getStatus())) {
+                // unpaid invoice
+                Payment p = new Payment();
+                p.setCustomerTrn(trn);
+                p.setShipmentId(shipmentKey);
+                p.setAmount(amount);
+                p.setMethod("—");
+                p.setStatus("Unpaid");
+                p.setDateTime(LocalDateTime.now());
+                paymentDAO.insert(p);
+            } else {
+                // Update amount / mark as unpaid
+                dbExisting.setCustomerTrn(trn);
+                dbExisting.setAmount(amount);
+                dbExisting.setMethod("—");
+                dbExisting.setStatus("Unpaid");
+                dbExisting.setDateTime(LocalDateTime.now());
+                paymentDAO.update(dbExisting);
+            }
+        } catch (Exception ex) {
+            System.out.println("[PaymentController] Failed to mirror invoice to DB: " + ex.getMessage());
+        }
     }
 
     // =========================
@@ -146,12 +217,12 @@ public class PaymentController {
         boolean shipmentUpdated = false;
         Shipment matched = null;
 
-        // === 1) Update shipment ===
+        // === 1) Update shipment (still via file for now; DB is synced elsewhere) ===
         List<Shipment> shipments = FileManager.loadShipments();
         for (Shipment s : shipments) {
             boolean matches =
                     String.valueOf(s.getShipmentId()).equalsIgnoreCase(shipmentIdOrTracking) ||
-                    (s.getTrackingNumber() != null && s.getTrackingNumber().equalsIgnoreCase(shipmentIdOrTracking));
+                            (s.getTrackingNumber() != null && s.getTrackingNumber().equalsIgnoreCase(shipmentIdOrTracking));
 
             if (matches && s.getCustomer() != null &&
                     s.getCustomer().getTrn().equalsIgnoreCase(trn)) {
@@ -166,7 +237,7 @@ public class PaymentController {
 
         if (shipmentUpdated) FileManager.saveShipments(shipments);
 
-        // === 2) Update payment record ===
+        // === 2) Update payment record in FILE ===
         List<Payment> payments = FileManager.loadPayments();
         boolean paymentUpdated = false;
         Payment finalPayment = null;
@@ -206,31 +277,34 @@ public class PaymentController {
             System.out.println("[PaymentController] Payment record created for " + shipmentKey);
         }
 
-        // === 3) Generate and show receipt ===
+        // === 3) Mirror FINAL payment to DB as Completed ===
+        mirrorPaymentToDbAsCompleted(finalPayment);
+
+        // === 4) Generate and show receipt ===
         if (matched != null && finalPayment != null) {
             // Generate .txt receipt file
             ReceiptGenerator.generateReceipt(customer, matched, finalPayment);
 
-            // Update invoice status (UNPAID → PAID)
+            // Update invoice status (UNPAID → PAID) in the invoice text
             InvoiceGenerator.updateInvoiceStatus(matched, "Paid");
 
             // Show on-screen receipt preview
             String receiptPreview = String.format(
                     "=========================\n" +
-                    "  SMARTSHIP RECEIPT\n" +
-                    "=========================\n\n" +
-                    "Customer: %s\n" +
-                    "Shipment ID: %d\n" +
-                    "Tracking #: %s\n" +
-                    "Amount Paid: $%.2f\n" +
-                    "Payment Method: %s\n" +
-                    "Status: %s\n" +
-                    "Date: %s\n\n" +
-                    "Origin: %s\n" +
-                    "Destination: %s\n" +
-                    "Weight: %.2f kg\n" +
-                    "Zone: %s\n\n" +
-                    "Thank you for shipping with SmartShip Jamaica!\n",
+                            "  SMARTSHIP RECEIPT\n" +
+                            "=========================\n\n" +
+                            "Customer: %s\n" +
+                            "Shipment ID: %d\n" +
+                            "Tracking #: %s\n" +
+                            "Amount Paid: $%.2f\n" +
+                            "Payment Method: %s\n" +
+                            "Status: %s\n" +
+                            "Date: %s\n\n" +
+                            "Origin: %s\n" +
+                            "Destination: %s\n" +
+                            "Weight: %.2f kg\n" +
+                            "Zone: %s\n\n" +
+                            "Thank you for shipping with SmartShip Jamaica!\n",
                     customer.getUsername(),
                     matched.getShipmentId(),
                     matched.getTrackingNumber(),
@@ -252,11 +326,40 @@ public class PaymentController {
                     JOptionPane.INFORMATION_MESSAGE);
         }
 
-        // === 4) Log ===
+        // === 5) Log ===
         paymentHistory.add("Customer: " + customer.getUsername() +
                 " paid $" + round2(amount) + " via " + (method != null ? method : "Online") +
                 " for shipment " + shipmentKey +
                 " on " + new Date());
+    }
+
+    private void mirrorPaymentToDbAsCompleted(Payment finalPayment) {
+        if (finalPayment == null) return;
+
+        try {
+            String shipmentKey = finalPayment.getShipmentId();
+            Payment dbExisting = paymentDAO.findLatestForShipment(shipmentKey);
+
+            if (dbExisting == null) {
+                Payment p = new Payment();
+                p.setCustomerTrn(finalPayment.getCustomerTrn());
+                p.setShipmentId(finalPayment.getShipmentId());
+                p.setAmount(finalPayment.getAmount());
+                p.setMethod(finalPayment.getMethod());
+                p.setStatus("Completed");
+                p.setDateTime(finalPayment.getDateTime());
+                paymentDAO.insert(p);
+            } else {
+                dbExisting.setCustomerTrn(finalPayment.getCustomerTrn());
+                dbExisting.setAmount(finalPayment.getAmount());
+                dbExisting.setMethod(finalPayment.getMethod());
+                dbExisting.setStatus("Completed");
+                dbExisting.setDateTime(LocalDateTime.now());
+                paymentDAO.update(dbExisting);
+            }
+        } catch (Exception ex) {
+            System.out.println("[PaymentController] Failed to mirror completed payment to DB: " + ex.getMessage());
+        }
     }
 
     // =========================
