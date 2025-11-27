@@ -10,47 +10,34 @@ import view.panel.*;
 /**
  * SmartShipMainFrame
  *
- * The main application window for SmartShip Jamaica.
- * Handles all screen switching (login, dashboards, etc.)
- * and now supports minimizing to the system tray.
+ * Main window + system tray support
  */
 public class SmartShipMainFrame extends JFrame {
 
-    // ===============================
-    // Controllers shared across panels
-    // ===============================
+    // Controllers
     private final UserController userController;
     private final CustomerController customerController;
     private final ShipmentController shipmentController;
     private final PaymentController paymentController;
     private final DriverController driverController;
 
-    // Current panel on screen
     private JPanel currentPanel;
 
-    // ===============================
-    // System tray support
-    // ===============================
+    // Tray
     private TrayIcon trayIcon;
     private PopupMenu trayMenu;
 
-    /**
-     * Constructor: sets up controllers, frame, and tray support.
-     */
     public SmartShipMainFrame() {
-        // Initialize controllers (shared across app)
         this.userController = new UserController();
         this.customerController = new CustomerController();
         this.shipmentController = new ShipmentController();
         this.paymentController = new PaymentController();
-        this.driverController = new DriverController();   
+        this.driverController = new DriverController();
 
-        // Build the app window
         initializeFrame();
         initializeSystemTray();
         registerWindowListener();
 
-        // Load initial panel (login)
         loadInitialPanel();
     }
 
@@ -63,42 +50,70 @@ public class SmartShipMainFrame extends JFrame {
         setMinimumSize(new Dimension(900, 600));
         setLocationRelativeTo(null);
         setResizable(false);
-        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE); // handled by listener
+        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
 
-        // Use native OS look and feel
         try {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         } catch (Exception ignored) {}
 
-        // Load app icon (if available)
         ImageIcon icon = loadAppIcon();
         if (icon != null) {
             setIconImage(icon.getImage());
         }
     }
 
+    // ===============================
+    // Icon loaders (fixed)
+    // ===============================
     private ImageIcon loadAppIcon() {
+        // Try to load from classpath: /image/app.png
         try {
-            return new ImageIcon("image/app.png");
-        } catch (Exception e) {
-            System.err.println("[SmartShip] App icon not found.");
-            return null;
-        }
+            java.net.URL url = getClass().getResource("/image/app.png");
+            if (url != null) {
+                return new ImageIcon(url);
+            }
+        } catch (Exception ignored) {}
+
+        // Fallback: try relative file path "image/app.png"
+        try {
+            java.io.File f = new java.io.File("image/app.png");
+            if (f.exists()) {
+                return new ImageIcon(f.getAbsolutePath());
+            }
+        } catch (Exception ignored) {}
+
+        System.err.println("[SmartShip] App icon not found.");
+        return null;
     }
 
+    private Image loadTrayImage() {
+        ImageIcon icon = loadAppIcon();
+        if (icon == null) {
+            return null;
+        }
+        // Scale to a small tray size (Windows 16x16 or 24x24)
+        int size = 16;
+        return icon.getImage().getScaledInstance(size, size, Image.SCALE_SMOOTH);
+    }
+    
     // ===============================
-    // System Tray Integration
+    // System Tray
     // ===============================
     private void initializeSystemTray() {
         if (!SystemTray.isSupported()) {
-            System.err.println("[SmartShip] System tray not supported on this system.");
+            System.err.println("[SmartShip] System tray not supported.");
             return;
+        }
+
+        Image trayImage = loadTrayImage();
+        if (trayImage == null) {
+            System.err.println("[SmartShip] Tray image missing, tray icon disabled.");
+            return;  // <-- prevents crash
         }
 
         SystemTray tray = SystemTray.getSystemTray();
         trayMenu = new PopupMenu();
 
-        // Tray menu items
         MenuItem openItem = new MenuItem("Open");
         openItem.addActionListener(e -> {
             setVisible(true);
@@ -122,15 +137,12 @@ public class SmartShipMainFrame extends JFrame {
         trayMenu.add(aboutItem);
         trayMenu.add(exitItem);
 
-        // Tray icon image
-        Image image = Toolkit.getDefaultToolkit().getImage("image/app.png");
-        trayIcon = new TrayIcon(image, "SmartShip Jamaica", trayMenu);
+        trayIcon = new TrayIcon(trayImage, "SmartShip Jamaica", trayMenu);
         trayIcon.setImageAutoSize(true);
 
-        // Restore on double-click
-        trayIcon.addMouseListener(new MouseAdapter() {
+        trayIcon.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override
-            public void mouseClicked(MouseEvent e) {
+            public void mouseClicked(java.awt.event.MouseEvent e) {
                 if (e.getClickCount() == 2) {
                     setVisible(true);
                     setExtendedState(JFrame.NORMAL);
@@ -147,6 +159,9 @@ public class SmartShipMainFrame extends JFrame {
         }
     }
 
+    // ===============================
+    // Minimize to tray
+    // ===============================
     private void registerWindowListener() {
         addWindowListener(new WindowAdapter() {
             @Override
@@ -155,7 +170,7 @@ public class SmartShipMainFrame extends JFrame {
                     setVisible(false);
                     JOptionPane.showMessageDialog(
                             null,
-                            "SmartShip Jamaica is still running in your system tray.",
+                            "SmartShip Jamaica is running in the system tray.",
                             "Minimized to Tray",
                             JOptionPane.INFORMATION_MESSAGE
                     );
@@ -167,7 +182,7 @@ public class SmartShipMainFrame extends JFrame {
     }
 
     // ===============================
-    // Panel switching logic
+    // Panels
     // ===============================
     private void loadInitialPanel() {
         switchPanel(new LoginPanel(this, userController, customerController));
@@ -185,7 +200,7 @@ public class SmartShipMainFrame extends JFrame {
     }
 
     // ===============================
-    // Controller Getters
+    // Getters
     // ===============================
     public UserController getUserController() {
         return userController;
@@ -203,12 +218,12 @@ public class SmartShipMainFrame extends JFrame {
         return paymentController;
     }
 
-    public DriverController getDriverController() {   
+    public DriverController getDriverController() {
         return driverController;
     }
 
     // ===============================
-    // Entry Point
+    // Main
     // ===============================
     public static void main(String[] args) {
         SwingUtilities.invokeLater(SmartShipMainFrame::new);
