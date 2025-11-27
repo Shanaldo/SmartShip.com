@@ -28,7 +28,7 @@ public class CustomerDashboardPanel extends JPanel {
     private static final Color MAIN_BG = new Color(245, 248, 250);
     private static final Color CARD_GRAD_END = new Color(0xF3F6F8);
 
-    // Layout constants (matching Clerk)
+    // Layout constants
     private static final int SIDEBAR_W = 260;
     private static final int GUTTER = 20;
     private static final int GRID_GAP = 18;
@@ -95,7 +95,6 @@ public class CustomerDashboardPanel extends JPanel {
         nav.add(Box.createVerticalStrut(ITEM_GAP));
         nav.add(sidebarButton("Shipments", e -> goToShipments()));
         nav.add(Box.createVerticalStrut(ITEM_GAP));
-        // ▼ Renamed to Payment History (still opens the same panel)
         nav.add(sidebarButton("Payment History", e -> goToPayments()));
         nav.add(Box.createVerticalStrut(ITEM_GAP));
         nav.add(sidebarButton("Invoices", e -> goToInvoices()));
@@ -114,7 +113,7 @@ public class CustomerDashboardPanel extends JPanel {
         scroller.getVerticalScrollBar().setUnitIncrement(16);
         actualSidebar.add(scroller, BorderLayout.CENTER);
 
-        // Logout button (same style as sidebar)
+        // Logout button
         JButton logout = sidebarButton("Logout", e -> doLogout());
         logout.setMaximumSize(new Dimension(Integer.MAX_VALUE, BTN_HEIGHT));
         JPanel bottom = new JPanel();
@@ -219,7 +218,7 @@ public class CustomerDashboardPanel extends JPanel {
         JPanel panel = new JPanel(new BorderLayout());
         panel.setBackground(MAIN_BG);
 
-        // ===== HEADER (centered title) =====
+        // ===== HEADER =====
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
         header.setBorder(new EmptyBorder(18, 18, 12, 18));
@@ -242,7 +241,7 @@ public class CustomerDashboardPanel extends JPanel {
         cards.add(featureCard("Create Shipment", e -> goToCreateShipment()));
         cards.add(featureCard("View My Shipments", e -> goToShipments()));
         cards.add(featureCard("View Invoices", e -> goToInvoices()));
-        // ▼ Renamed card
+        // Renamed card
         cards.add(featureCard("Payment History", e -> goToPayments()));
         cards.add(featureCard("Manage Credit", e -> goToManageCredit()));
         cards.add(featureCard("Contact Support", e -> goToSupport()));
@@ -283,8 +282,7 @@ public class CustomerDashboardPanel extends JPanel {
     private void goToDashboard() { mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)); }
     private void goToCreateShipment() { mainFrame.switchPanel(new CustomerCreateShipmentPanel(mainFrame, customer, shipmentController)); }
     private void goToShipments() { mainFrame.switchPanel(new CustomerViewShipmentsPanel(mainFrame, customer, shipmentController)); }
-    // Still routes to your existing panel; inside that panel you can hide/disable payment and show history only
-    private void goToPayments() { mainFrame.switchPanel(new CustomerPaymentPanel(mainFrame, customer, shipmentController, paymentController)); }
+    private void goToPayments() { mainFrame.switchPanel(new CustomerPaymentPanel(mainFrame, customer, shipmentController)); }
     private void goToInvoices() { mainFrame.switchPanel(new CustomerInvoicePanel(mainFrame, customer, shipmentController)); }
     private void goToProfile() {mainFrame.switchPanel(new CustomerProfilePanel(mainFrame, customer, mainFrame.getCustomerController()));}
     private void goToManageCredit() { JOptionPane.showMessageDialog(this, "Manage Credit coming soon!"); }

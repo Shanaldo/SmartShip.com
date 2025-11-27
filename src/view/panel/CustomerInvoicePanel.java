@@ -15,8 +15,8 @@ import view.util.ButtonColumn;
 /**
  * CustomerInvoicePanel
  * --------------------
- * Displays all unpaid shipments as invoices.
- * Allows customers to view their invoice details (generated via InvoiceGenerator).
+ * Displays invoices for the customer's shipments.
+ * Uses PaymentDAO to show invoice status and date from the database.
  */
 public class CustomerInvoicePanel extends JPanel {
 
@@ -27,13 +27,18 @@ public class CustomerInvoicePanel extends JPanel {
     private JTable invoiceTable;
     private DefaultTableModel invoiceModel;
 
+    // DB access for payments
+    private final PaymentDAO paymentDAO = new PaymentDAO();
+
     // --- Palette ---
     private static final Color PRIMARY  = new Color(10, 45, 50);
     private static final Color BG_SOFT  = new Color(240, 245, 244);
     private static final Color FIELD_BG = Color.WHITE;
     private static final Color BORDER   = new Color(205, 212, 215);
 
-    public CustomerInvoicePanel(SmartShipMainFrame mainFrame, Customer customer, ShipmentController shipmentController) {
+    public CustomerInvoicePanel(SmartShipMainFrame mainFrame,
+                                Customer customer,
+                                ShipmentController shipmentController) {
         this.mainFrame = mainFrame;
         this.customer = customer;
         this.shipmentController = shipmentController;
@@ -64,7 +69,8 @@ public class CustomerInvoicePanel extends JPanel {
         JButton backBtn    = outlineButton("Back");
 
         refreshBtn.addActionListener(e -> loadInvoices());
-        backBtn.addActionListener(e -> mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
+        backBtn.addActionListener(e ->
+                mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
 
         headerBtns.add(refreshBtn);
         headerBtns.add(backBtn);
@@ -75,7 +81,8 @@ public class CustomerInvoicePanel extends JPanel {
         JPanel invoicePanel = new JPanel(new BorderLayout());
 
         invoiceModel = new DefaultTableModel(
-                new String[]{"Shipment ID", "Amount Due (JMD)", "Zone", "Status", "Date Issued", "Action"}, 0
+                new String[]{"Shipment ID", "Amount (JMD)", "Zone",
+                        "Status", "Date Issued", "Action"}, 0
         ) {
             @Override public boolean isCellEditable(int row, int col) {
                 return col == 5; // Only “Action” column has buttons
@@ -139,32 +146,57 @@ public class CustomerInvoicePanel extends JPanel {
     // ====================== LOAD INVOICES ======================
     private void loadInvoices() {
         invoiceModel.setRowCount(0);
+
+        // always reload from file so it's fresh
+        shipmentController.reload();
         List<Shipment> shipments = FileManager.loadShipments();
 
         for (Shipment s : shipments) {
-            if (s.getCustomerTrn() != null &&
-                s.getCustomerTrn().equalsIgnoreCase(customer.getTrn())) {
-
-                double amount = s.getAmountToPay();
-                String status = s.getStatus() != null ? s.getStatus() : "N/A";
-
-                String dateIssued = (s.getPaymentDate() != null)
-                        ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(s.getPaymentDate())
-                        : "—";
-
-                invoiceModel.addRow(new Object[]{
-                        s.getShipmentId(),
-                        String.format("%.2f", amount),
-                        s.getZone(),
-                        status.equalsIgnoreCase("Paid") ? "Paid" : "Unpaid",
-                        dateIssued,
-                        "View Invoice"
-                });
+            if (s.getCustomerTrn() == null ||
+                !s.getCustomerTrn().equalsIgnoreCase(customer.getTrn())) {
+                continue;
             }
+
+            String shipmentKey = String.valueOf(s.getShipmentId());
+
+            // ---- pull latest payment / invoice from DB ----
+            Payment latest = paymentDAO.findLatestForShipment(shipmentKey);
+
+            double amount = (latest != null) ? latest.getAmount() : s.getAmountToPay();
+
+            String status;
+            String dateIssued;
+
+            if (latest != null) {
+                status = "Completed".equalsIgnoreCase(latest.getStatus())
+                        ? "Paid"
+                        : "Unpaid";
+                dateIssued = latest.getFormattedDate();
+            } else {
+                // fallback: use shipment info
+                status = (s.getStatus() != null &&
+                        s.getStatus().equalsIgnoreCase("Paid")) ? "Paid" : "Unpaid";
+
+                dateIssued = (s.getPaymentDate() != null)
+                        ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm")
+                                .format(s.getPaymentDate())
+                        : "—";
+            }
+            // -----------------------------------------------
+
+            invoiceModel.addRow(new Object[]{
+                    s.getShipmentId(),
+                    String.format("%.2f", amount),
+                    s.getZone(),
+                    status,
+                    dateIssued,
+                    "View Invoice"
+            });
         }
 
         if (invoiceModel.getRowCount() == 0) {
-            invoiceModel.addRow(new Object[]{"—", "—", "—", "No Invoices Found", "—", ""});
+            invoiceModel.addRow(new Object[]{"—", "—", "—",
+                    "No Invoices Found", "—", ""});
         }
     }
 
@@ -173,7 +205,8 @@ public class CustomerInvoicePanel extends JPanel {
         List<Shipment> shipments = FileManager.loadShipments();
         Shipment shipment = shipments.stream()
                 .filter(s -> String.valueOf(s.getShipmentId()).equalsIgnoreCase(shipmentId)
-                        || (s.getTrackingNumber() != null && s.getTrackingNumber().equalsIgnoreCase(shipmentId)))
+                        || (s.getTrackingNumber() != null
+                        && s.getTrackingNumber().equalsIgnoreCase(shipmentId)))
                 .findFirst()
                 .orElse(null);
 
@@ -185,8 +218,13 @@ public class CustomerInvoicePanel extends JPanel {
             return;
         }
 
-        double amountDue = shipment.getAmountToPay();
-        String invoiceText = InvoiceGenerator.getOrGenerateInvoice(customer, shipment, amountDue);
+        String shipmentKey = String.valueOf(shipment.getShipmentId());
+        Payment latest = paymentDAO.findLatestForShipment(shipmentKey);
+
+        double amount = (latest != null) ? latest.getAmount()
+                                         : shipment.getAmountToPay();
+
+        String invoiceText = InvoiceGenerator.getOrGenerateInvoice(customer, shipment, amount);
 
         JTextArea textArea = new JTextArea(invoiceText);
         textArea.setEditable(false);
@@ -197,6 +235,7 @@ public class CustomerInvoicePanel extends JPanel {
         scrollPane.setPreferredSize(new Dimension(600, 500));
 
         JOptionPane.showMessageDialog(this, scrollPane,
-                "Invoice for Shipment " + shipmentId, JOptionPane.INFORMATION_MESSAGE);
+                "Invoice for Shipment " + shipmentId,
+                JOptionPane.INFORMATION_MESSAGE);
     }
 }

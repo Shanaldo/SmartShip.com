@@ -15,19 +15,24 @@ import java.util.stream.Collectors;
 import controller.DriverController;
 import model.Driver;
 import model.Shipment;
+import model.Payment;
 import storage.FileManager;
+import storage.PaymentDAO;
 import view.SmartShipMainFrame;
 
 public class DriverDashboardPanel extends JPanel {
 
     // ---- Theme ----
-    private static final Color PRIMARY   = new Color(7, 52, 60);   // action buttons
+    private static final Color PRIMARY   = new Color(7, 52, 60); 
     private static final Color MAIN_BG   = new Color(245, 248, 250);
-    private static final Color SIDEBAR_BG = new Color(23, 56, 58); // same as customer sidebar
+    private static final Color SIDEBAR_BG = new Color(23, 56, 58);
 
     private final SmartShipMainFrame mainFrame;
     private final DriverController driverController;
     private final Driver driver;
+
+    // Payment DAO so driver view can read from DB
+    private final PaymentDAO paymentDAO = new PaymentDAO();
 
     // sidebar buttons
     private JButton btnOverview;
@@ -205,7 +210,7 @@ public class DriverDashboardPanel extends JPanel {
     }
 
     /**
-     * Sidebar button styled to match the Customer dashboard buttons.
+     * Sidebar button style.
      */
     private JButton sidebarButton(String text, ActionListener action) {
         JButton btn = new JButton(text);
@@ -482,11 +487,20 @@ public class DriverDashboardPanel extends JPanel {
             String customerName = (s.getCustomer() != null && s.getCustomer().getUsername() != null)
                     ? s.getCustomer().getUsername() : "";
 
-            String paidStr = s.getAmountPaid() > 0
-                    ? String.format("%.2f", s.getAmountPaid())
-                    : "0.00";
+            // --- pull latest payment amount from DB ---
+            String shipmentKey = String.valueOf(s.getShipmentId());
+            double paidAmount = 0.0;
+            Payment latest = paymentDAO.findLatestForShipment(shipmentKey);
+            if (latest != null && "Completed".equalsIgnoreCase(latest.getStatus())) {
+                paidAmount = latest.getAmount();
+            } else if (s.getAmountPaid() > 0) {
+                // fallback to file if DB not found for some reason
+                paidAmount = s.getAmountPaid();
+            }
+            String paidStr = String.format("%.2f", paidAmount);
+            // ----------------------------------------------
 
-            overviewModel.addRow(new Object[]{
+            overviewModel.addRow(new Object[] {
                     s.getShipmentId(),
                     safe(s.getTrackingNumber()),
                     customerName,
@@ -513,18 +527,26 @@ public class DriverDashboardPanel extends JPanel {
                 .filter(s -> s.getDriverLicense() != null
                         && s.getDriverLicense().equalsIgnoreCase(driver.getLicenseNumber())
                         && ("Delivered".equalsIgnoreCase(s.getStatus()) ||
-                        "Cancelled".equalsIgnoreCase(s.getStatus())))
+                            "Cancelled".equalsIgnoreCase(s.getStatus())))
                 .collect(Collectors.toList());
 
         for (Shipment s : done) {
             String customerName = (s.getCustomer() != null && s.getCustomer().getUsername() != null)
                     ? s.getCustomer().getUsername() : "";
 
-            String paidStr = s.getAmountPaid() > 0
-                    ? String.format("%.2f", s.getAmountPaid())
-                    : "0.00";
+            // --- read payment from DB for history as well ---
+            String shipmentKey = String.valueOf(s.getShipmentId());
+            double paidAmount = 0.0;
+            Payment latest = paymentDAO.findLatestForShipment(shipmentKey);
+            if (latest != null && "Completed".equalsIgnoreCase(latest.getStatus())) {
+                paidAmount = latest.getAmount();
+            } else if (s.getAmountPaid() > 0) {
+                paidAmount = s.getAmountPaid();
+            }
+            String paidStr = String.format("%.2f", paidAmount);
+            // -----------------------------------------------------
 
-            historyModel.addRow(new Object[]{
+            historyModel.addRow(new Object[] {
                     s.getShipmentId(),
                     safe(s.getTrackingNumber()),
                     customerName,

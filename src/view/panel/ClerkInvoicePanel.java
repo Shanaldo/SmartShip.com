@@ -104,7 +104,7 @@ public class ClerkInvoicePanel extends JPanel {
                 new String[]{"Shipment ID", "Customer TRN", "Amount Due (JMD)", "Zone", "Status", "Date Issued", "Action"}, 0
         ) {
             @Override public boolean isCellEditable(int row, int col) {
-                return col == 6; // only the button column is editable
+                return col == 6; 
             }
         };
 

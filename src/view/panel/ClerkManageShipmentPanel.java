@@ -17,7 +17,7 @@ import view.SmartShipMainFrame;
  * Pending → Received → Processing → Processed
  *
  * When a shipment reaches "Processed", we call PaymentController to
- * (1) quote using the single source of truth and
+ * (1) quote using the database and
  * (2) create or update an UNPAID invoice.
  */
 public class ClerkManageShipmentPanel extends JPanel {
@@ -134,7 +134,7 @@ public class ClerkManageShipmentPanel extends JPanel {
     private void loadShipments() {
         tableModel.setRowCount(0);
 
-        // Always reload from disk so we see fresh statuses/amounts
+        // Always reload from DB (via controller) so we see fresh statuses/amounts
         shipmentController.reload();
         List<Shipment> shipments = shipmentController.getAllShipments();
 
@@ -155,7 +155,7 @@ public class ClerkManageShipmentPanel extends JPanel {
                 .collect(Collectors.toList());
 
         for (Shipment s : shipments) {
-            double cost = paymentController.quote(s); // << central pricing
+            double cost = paymentController.quote(s); // central pricing
             tableModel.addRow(new Object[]{
                     s.getShipmentId(),
                     s.getTrackingNumber(),
@@ -203,18 +203,30 @@ public class ClerkManageShipmentPanel extends JPanel {
                 "Confirm Update", JOptionPane.YES_NO_OPTION);
 
         if (confirm == JOptionPane.YES_OPTION) {
-            shipment.setStatus(nextStatus);
-            shipmentController.updateShipment(shipment);
+
+            // Use controller helper that updates DB + memory + file
+            Shipment updated = shipmentController.updateShipmentStatusByIdOrTracking(
+                    String.valueOf(id),
+                    nextStatus
+            );
+
+            if (updated == null) {
+                JOptionPane.showMessageDialog(this,
+                        "Failed to update shipment status in database.",
+                        "Error", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
 
             // If processed, quote + create/update invoice (UNPAID) via PaymentController
             if (nextStatus.equals("Processed")) {
-                double amount = paymentController.quote(shipment);
+                double amount = paymentController.quote(updated);
                 Payment invoice = paymentController.createOrUpdateInvoiceFor(
-                        shipment.getCustomer(), shipment
+                        updated.getCustomer(), updated
                 );
                 JOptionPane.showMessageDialog(this,
                         "Invoice " + (invoice != null ? ("#"+invoice.getPaymentId()+" ") : "") +
-                                "created/updated for " + (shipment.getCustomer() != null ? shipment.getCustomer().getUsername() : "customer") +
+                                "created/updated for " +
+                                (updated.getCustomer() != null ? updated.getCustomer().getUsername() : "customer") +
                                 " (Amount: $" + String.format("%.2f", amount) + ")",
                         "Invoice Ready", JOptionPane.INFORMATION_MESSAGE);
             }

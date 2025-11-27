@@ -16,7 +16,7 @@ import view.SmartShipMainFrame;
 
 public class ManagerDriversPanel extends JPanel {
 
-    // Theme (match manager screens)
+    // Theme
     private static final Color PRIMARY    = new Color(10, 45, 50);
     private static final Color MAIN_BG    = new Color(245, 248, 250);
     private static final Color CARD_BG    = Color.WHITE;

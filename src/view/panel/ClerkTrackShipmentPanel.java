@@ -19,7 +19,7 @@ import view.SmartShipMainFrame;
 
 public class ClerkTrackShipmentPanel extends JPanel {
 
-    // Theme colors (similar to other management screens)
+    // Theme colors
     private static final Color PRIMARY    = new Color(10, 45, 50);
     private static final Color MAIN_BG    = new Color(245, 248, 250);
     private static final Color CARD_BG    = Color.WHITE;
@@ -279,12 +279,29 @@ public class ClerkTrackShipmentPanel extends JPanel {
         target.setDriverLicense(selectedDriver.getLicenseNumber());
         target.setAssignedDriver(selectedDriver.getFullName());
 
+     // If it's currently Paid, bump to Ready for Pickup once a driver is assigned
         if ("Paid".equalsIgnoreCase(target.getStatus())) {
             target.setStatus("Ready for Pickup");
         }
 
-        shipmentController.updateShipment(target);
-        shipmentController.reload(); 
+        // --- call controller so it talks to the DB ---
+        boolean okDb = shipmentController.assignDriverToShipment(
+                target.getShipmentId(),
+                selectedDriver.getLicenseNumber(),   // driver_id in DB
+                selectedDriver.getFullName()        // assigned_driver in DB
+        );
+
+        if (!okDb) {
+            JOptionPane.showMessageDialog(this,
+                    "Failed to assign driver in database.",
+                    "Database Error",
+                    JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        // Reload from DB and refresh the table
+        shipmentController.reload();
+        loadShipments();
 
         JOptionPane.showMessageDialog(this,
                 "Driver assigned to shipment.",

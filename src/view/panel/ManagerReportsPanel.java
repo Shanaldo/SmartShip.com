@@ -271,7 +271,6 @@ public class ManagerReportsPanel extends JPanel {
 
             Date payDate = s.getPaymentDate();
             if (!matchesPeriod(payDate, selectedPeriod, today)) {
-                // payment date not in filter window → skip from table & revenue
                 continue;
             }
 

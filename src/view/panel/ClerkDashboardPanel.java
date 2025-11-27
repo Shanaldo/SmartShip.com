@@ -32,7 +32,7 @@ public class ClerkDashboardPanel extends JPanel {
     private final UserController userController;
     private final ShipmentController shipmentController;
     private final PaymentController paymentController;
-    private final DriverController driverController;   // <-- NEW
+    private final DriverController driverController;   
 
     // Sidebar toggle
     private JPanel sidebarWrapper;
@@ -45,7 +45,7 @@ public class ClerkDashboardPanel extends JPanel {
                 clerk,
                 mainFrame.getShipmentController(),
                 mainFrame.getPaymentController(),
-                mainFrame.getDriverController()          // <-- NEW
+                mainFrame.getDriverController()          
         );
     }
 
@@ -53,13 +53,13 @@ public class ClerkDashboardPanel extends JPanel {
                                Clerk clerk,
                                ShipmentController shipmentController,
                                PaymentController paymentController,
-                               DriverController driverController) {   // <-- NEW PARAM
+                               DriverController driverController) {   
         this.mainFrame = mainFrame;
         this.clerk = clerk;
         this.userController = mainFrame.getUserController();
         this.shipmentController = shipmentController;
         this.paymentController = paymentController;
-        this.driverController = driverController;       // <-- ASSIGN
+        this.driverController = driverController;      
 
         setLayout(new BorderLayout());
         setBackground(MAIN_BG);
@@ -98,7 +98,7 @@ public class ClerkDashboardPanel extends JPanel {
         nav.add(sidebarButton("Dashboard", e -> {}));
         nav.add(Box.createVerticalStrut(ITEM_GAP));
 
-        // Updated: navigates to ClerkManageShipmentPanel
+  
         nav.add(sidebarButton("Manage Shipments",
                 e -> mainFrame.switchPanel(new ClerkManageShipmentPanel(mainFrame, clerk, shipmentController))));
         nav.add(Box.createVerticalStrut(ITEM_GAP));
@@ -187,15 +187,12 @@ public class ClerkDashboardPanel extends JPanel {
         JPanel cards = new JPanel(new GridLayout(2, 3, GRID_GAP, GRID_GAP));
         cards.setOpaque(false);
 
-        // Updated cards: now Track Shipment navigates to real panel
         cards.add(featureCard("Manage Shipments",
                 e -> mainFrame.switchPanel(new ClerkManageShipmentPanel(mainFrame, clerk, shipmentController))));
         cards.add(featureCard("Manage Payments",
                 e -> mainFrame.switchPanel(new ClerkManagePaymentPanel(mainFrame, clerk, shipmentController))));
         cards.add(featureCard("View Invoices",
                 e -> mainFrame.switchPanel(new ClerkInvoicePanel(mainFrame, clerk, shipmentController, paymentController))));
-
-        // Track Shipment wired to ClerkTrackShipmentPanel
         cards.add(featureCard("Track Shipment",
                 e -> mainFrame.switchPanel(
                         new ClerkTrackShipmentPanel(mainFrame, clerk, shipmentController, driverController)

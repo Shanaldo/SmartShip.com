@@ -16,21 +16,17 @@ import model.Customer;
 import model.Payment;
 import model.Shipment;
 import storage.FileManager;
+import storage.PaymentDAO;
 import storage.ReceiptGenerator;
 import view.SmartShipMainFrame;
 import view.util.ButtonColumn;
-
 
 /**
  * ClerkManagePaymentPanel
  * -----------------------
  * For in-store payments handled by a clerk at pickup/collection.
  *
- * Features:
- *  - View ALL unpaid invoices, or filter by TRN and/or Tracking #
- *  - Process Cash or Card payments (Tap/Insert + PIN)
- *  - Updates payments.txt and shipments.txt through PaymentController
- *  - Shows Completed payments in a History tab
+ * Which uses PaymentDAO (payments table) as the main storage to the database.
  */
 public class ClerkManagePaymentPanel extends JPanel {
 
@@ -38,6 +34,9 @@ public class ClerkManagePaymentPanel extends JPanel {
     private final Clerk clerk;
     private final ShipmentController shipmentController;
     private final PaymentController paymentController;
+
+    // DB access
+    private final PaymentDAO paymentDAO = new PaymentDAO();
 
     private JTable unpaidTable, historyTable;
     private DefaultTableModel unpaidModel, historyModel;
@@ -140,11 +139,11 @@ public class ClerkManagePaymentPanel extends JPanel {
         histPanel.setOpaque(false);
 
         historyModel = new DefaultTableModel(
-        new String[]{"TRN", "Shipment ID / Tracking #", "Amount (JMD)", "Method", "Status", "Date/Time", "Action"}, 0) {
-        @Override public boolean isCellEditable(int r, int c) {
-            return c == 6; // Only Action column is clickable
-        }
-    };
+                new String[]{"TRN", "Shipment ID / Tracking #", "Amount (JMD)", "Method", "Status", "Date/Time", "Action"}, 0) {
+            @Override public boolean isCellEditable(int r, int c) {
+                return c == 6; // Only Action column is clickable
+            }
+        };
 
         historyTable = createStyledTable(historyModel);
 
@@ -153,7 +152,7 @@ public class ClerkManagePaymentPanel extends JPanel {
 
         histPanel.add(histScroll, BorderLayout.CENTER);
 
-        // === Add "View Receipt" button to history table ===
+        // "View Receipt" button column
         Action viewReceiptAction = new AbstractAction("View Receipt") {
             @Override
             public void actionPerformed(ActionEvent e) {
@@ -238,10 +237,11 @@ public class ClerkManagePaymentPanel extends JPanel {
         return (s == null || s.trim().isEmpty()) ? null : s.trim();
     }
 
-    // ---------------- Data loaders ----------------
+    // ---------------- Data loaders (DB-BASED) ----------------
     private void loadUnpaidInvoices(String filterTrn, String filterTracking) {
         unpaidModel.setRowCount(0);
-        List<Payment> payments = FileManager.loadPayments();
+
+        List<Payment> payments = paymentDAO.findAll();
 
         List<Payment> filtered = payments.stream()
                 .filter(p -> "Unpaid".equalsIgnoreCase(p.getStatus()))
@@ -270,7 +270,8 @@ public class ClerkManagePaymentPanel extends JPanel {
 
     private void loadPaymentHistory(String filterTrn) {
         historyModel.setRowCount(0);
-        List<Payment> payments = FileManager.loadPayments();
+
+        List<Payment> payments = paymentDAO.findAll();
 
         List<Payment> filtered = payments.stream()
                 .filter(p -> "Completed".equalsIgnoreCase(p.getStatus()))
@@ -278,7 +279,7 @@ public class ClerkManagePaymentPanel extends JPanel {
                 .collect(Collectors.toList());
 
         if (filtered.isEmpty()) {
-            historyModel.addRow(new Object[]{"—", "—", "—", "—", "—", "No Payment History"});
+            historyModel.addRow(new Object[]{"—", "—", "—", "—", "—", "No Payment History", ""});
             return;
         }
 
@@ -338,7 +339,7 @@ public class ClerkManagePaymentPanel extends JPanel {
                 JOptionPane.PLAIN_MESSAGE, null, methods, "Cash");
         if (method == null) return;
 
-        // If card, ask Tap/Insert + optional PIN on Insert
+        // If card, fake tap/insert+PIN
         if ("Card".equalsIgnoreCase(method)) {
             int choice = JOptionPane.showOptionDialog(
                     this, "Tap or Insert card?", "Card Type",
@@ -392,10 +393,9 @@ public class ClerkManagePaymentPanel extends JPanel {
                 .orElse(null);
 
         if (customer == null) {
-            // If customer record missing, try to derive from shipment (if present)
             Shipment s = shipmentController.findShipmentByTracking(shipmentId);
             if (s != null && s.getCustomer() != null &&
-                trn.equalsIgnoreCase(s.getCustomer().getTrn())) {
+                    trn.equalsIgnoreCase(s.getCustomer().getTrn())) {
                 customer = s.getCustomer();
             }
         }
@@ -407,10 +407,10 @@ public class ClerkManagePaymentPanel extends JPanel {
             return;
         }
 
-        // Process (controller updates payments + shipments, writes amount+timestamp)
+        // Process payment (this updates file + DB + receipt)
         paymentController.processPayment(customer, shipmentId, amount, method);
 
-        // Refresh
+        // Refresh tables
         shipmentController.reload();
         loadUnpaidInvoices(blankToNull(trnField.getText()), blankToNull(trackingField.getText()));
         loadPaymentHistory(blankToNull(trnField.getText()));
@@ -421,7 +421,8 @@ public class ClerkManagePaymentPanel extends JPanel {
     }
 
     private String safe(String s) { return s == null ? "" : s; }
-   
+
+    // ---------------- View receipt using DB payment ----------------
     private void viewReceiptFor(String trn, String shipmentId) {
         Customer customer = FileManager.loadCustomers().stream()
                 .filter(c -> trn.equalsIgnoreCase(c.getTrn()))
@@ -434,9 +435,8 @@ public class ClerkManagePaymentPanel extends JPanel {
                 .findFirst()
                 .orElse(null);
 
-        Payment payment = FileManager.loadPayments().stream()
-                .filter(p -> p.getShipmentId().equalsIgnoreCase(shipmentId)
-                        && p.getCustomerTrn().equalsIgnoreCase(trn))
+        Payment payment = paymentDAO.findByShipment(shipmentId).stream()
+                .filter(p -> trn.equalsIgnoreCase(p.getCustomerTrn()))
                 .findFirst()
                 .orElse(null);
 
@@ -460,6 +460,5 @@ public class ClerkManagePaymentPanel extends JPanel {
 
         JOptionPane.showMessageDialog(this, scrollPane,
                 "Receipt for Shipment " + shipmentId, JOptionPane.INFORMATION_MESSAGE);
-            }
-
+    }
 }

@@ -37,8 +37,8 @@ public class ManagerUsersPanel extends JPanel {
     // Clerks
     private JTable clerkTable;
     private DefaultTableModel clerkModel;
-    private final List<Clerk> allClerks      = new ArrayList<>(); // full list
-    private final List<Clerk> visibleClerks  = new ArrayList<>(); // filtered list
+    private final List<Clerk> allClerks      = new ArrayList<>(); 
+    private final List<Clerk> visibleClerks  = new ArrayList<>(); 
     private JTextField clerkSearchField;
 
     // Customers
@@ -415,8 +415,8 @@ public class ManagerUsersPanel extends JPanel {
         Clerk updated = form.buildClerk();
         if (updated == null) return;
 
-        updated.setUsername(original.getUsername()); // keep username
-        updated.setClerkId(original.getClerkId());   // keep id
+        updated.setUsername(original.getUsername()); 
+        updated.setClerkId(original.getClerkId());  
 
         boolean ok = userController.updateClerk(updated);
         if (!ok) {
@@ -492,7 +492,7 @@ public class ManagerUsersPanel extends JPanel {
     }
 
     // =========================================================
-    // CLERK FORM + VALIDATION  (unchanged, just pasted)
+    // CLERK FORM + VALIDATION 
     // =========================================================
     private static class ClerkForm {
         private final JPanel panel;

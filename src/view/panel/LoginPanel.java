@@ -15,7 +15,7 @@ import view.SmartShipMainFrame;
  * - Centered floating card with soft shadow and rounded corners
  * - Gradient background
  * - Consistent SmartShip green accents
- * - Working placeholders (no manual clearing)
+ * - Placeholders
  */
 public class LoginPanel extends JPanel {
 

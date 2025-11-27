@@ -61,7 +61,7 @@ public class CustomerSignupPanel extends JPanel {
         emailField = createPlaceholderField(PH_EMAIL);
 
         trnField = new JTextField(15);
-        trnField.setDocument(new LengthRestrictedDocument(9, true)); // Only digits, 9 max
+        trnField.setDocument(new LengthRestrictedDocument(9, true));
         trnField = attachPlaceholder(trnField, PH_TRN);
 
         phoneField = new JTextField(15);
@@ -277,7 +277,7 @@ public class CustomerSignupPanel extends JPanel {
         if (strength < 30) {
             passwordStrengthLabel.setText("Weak");
             passwordStrengthLabel.setForeground(Color.RED);
-        } else if (strength < 75) {
+        } else if (strength < 95) {
             passwordStrengthLabel.setText("Medium");
             passwordStrengthLabel.setForeground(Color.ORANGE);
         } else {
@@ -292,8 +292,8 @@ public class CustomerSignupPanel extends JPanel {
         if (password.length() >= 8) score += 30;
         if (password.matches(".*[A-Z].*")) score += 20;
         if (password.matches(".*[a-z].*")) score += 20;
-        if (password.matches(".*[0-9].*")) score += 15;
-        if (password.matches(".*[!@#$%^&*()].*")) score += 15;
+        if (password.matches(".*[0-9].*")) score += 10;
+        if (password.matches(".*[!@#$%^&*()].*")) score += 20;
         return Math.min(score, 100);
     }
 

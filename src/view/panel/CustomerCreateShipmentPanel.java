@@ -376,7 +376,7 @@ public class CustomerCreateShipmentPanel extends JPanel {
                     "Pending", "Unassigned"
             );
 
-            // >>> IMPORTANT: persist the generated distance <<<
+            // >>> Persist the generated distance <<<
             shipment.setDistance(distance);
 
             shipment.setTrackingNumber(generateTrackingNumber());

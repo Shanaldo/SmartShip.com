@@ -5,8 +5,11 @@ import javax.swing.table.*;
 import java.awt.*;
 import java.text.SimpleDateFormat;
 import java.util.List;
+
 import controller.*;
 import model.*;
+import storage.PaymentDAO;      // ⬅ NEW
+import model.Payment;          // ⬅ NEW
 import view.SmartShipMainFrame;
 
 public class CustomerViewShipmentsPanel extends JPanel {
@@ -17,10 +20,15 @@ public class CustomerViewShipmentsPanel extends JPanel {
     private JTable shipmentTable;
     private DefaultTableModel tableModel;
 
+    // DB access for payments
+    private final PaymentDAO paymentDAO = new PaymentDAO();   // ⬅ NEW
+
     // Keep a reference so we can refresh it after payments
     private JComboBox<String> trackingDropdown;
 
-    public CustomerViewShipmentsPanel(SmartShipMainFrame mainFrame, Customer customer, ShipmentController shipmentController) {
+    public CustomerViewShipmentsPanel(SmartShipMainFrame mainFrame,
+                                      Customer customer,
+                                      ShipmentController shipmentController) {
         this.mainFrame = mainFrame;
         this.customer = customer;
         this.shipmentController = shipmentController;
@@ -72,7 +80,8 @@ public class CustomerViewShipmentsPanel extends JPanel {
         shipmentsPanel.setBackground(Color.WHITE);
 
         tableModel = new DefaultTableModel(new String[]{
-                "Shipment ID", "Tracking #", "Origin", "Destination", "Weight (kg)", "Status", "Assigned Driver"
+                "Shipment ID", "Tracking #", "Origin", "Destination",
+                "Weight (kg)", "Status", "Assigned Driver"
         }, 0) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
@@ -131,14 +140,16 @@ public class CustomerViewShipmentsPanel extends JPanel {
         trackingResult.setWrapStyleWord(true);
         trackingResult.setBorder(BorderFactory.createTitledBorder("Shipment Details"));
 
-        // Formatter for date+time (will show full timestamp if the file stores it)
+        // Formatter for date+time
         final SimpleDateFormat dtFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
 
         trackBtn.addActionListener(e -> {
             String selectedTracking = (String) trackingDropdown.getSelectedItem();
             if (selectedTracking == null || selectedTracking.isBlank()
                     || "No shipments available".equals(selectedTracking)) {
-                JOptionPane.showMessageDialog(this, "Please select a tracking number.", "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(this,
+                        "Please select a tracking number.",
+                        "Error", JOptionPane.ERROR_MESSAGE);
                 return;
             }
 
@@ -149,9 +160,23 @@ public class CustomerViewShipmentsPanel extends JPanel {
             if (s == null) {
                 trackingResult.setText("Shipment not found. Please refresh or try again.");
             } else {
-                String paymentText = (s.getPaymentDate() == null)
-                        ? "N/A"
-                        : dtFmt.format(s.getPaymentDate());
+
+                // ---------- pull payment info from DB ----------
+                double paidAmount = 0.0;
+                String paymentText = "N/A";
+
+                String shipmentKey = String.valueOf(s.getShipmentId());
+                Payment latest = paymentDAO.findLatestForShipment(shipmentKey);
+
+                if (latest != null && "Completed".equalsIgnoreCase(latest.getStatus())) {
+                    paidAmount = latest.getAmount();
+                    paymentText = latest.getFormattedDate(); // uses paid_at
+                } else if (s.getAmountPaid() > 0 && s.getPaymentDate() != null) {
+                    // fallback to file values if DB row missing
+                    paidAmount = s.getAmountPaid();
+                    paymentText = dtFmt.format(s.getPaymentDate());
+                }
+                // ----------------------------------------------------
 
                 trackingResult.setText(String.format(
                         "Shipment ID: %d%n" +
@@ -170,9 +195,10 @@ public class CustomerViewShipmentsPanel extends JPanel {
                         safe(s.getRecipientAddress()),
                         s.getWeight(),
                         safe(s.getStatus()),
-                        (s.getAssignedDriver() == null || s.getAssignedDriver().isBlank()) ? "Unassigned" : s.getAssignedDriver(),
+                        (s.getAssignedDriver() == null || s.getAssignedDriver().isBlank())
+                                ? "Unassigned" : s.getAssignedDriver(),
                         s.getDistance(),
-                        s.getAmountPaid(),
+                        paidAmount,
                         paymentText
                 ));
             }

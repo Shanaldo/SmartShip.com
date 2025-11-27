@@ -8,7 +8,6 @@ import java.util.List;
 
 import controller.CustomerController;
 import model.Customer;
-import storage.FileManager;
 import view.SmartShipMainFrame;
 
 public class CustomerProfilePanel extends JPanel {
@@ -21,15 +20,15 @@ public class CustomerProfilePanel extends JPanel {
     private final CustomerController customerController;
     private final Customer customer;
 
-    // whether we are forcing the user to fill address on first login
+    // We are forcing the user to fill address on first login
     private boolean forceAddress = false;
     private Tab startTab = Tab.PERSONAL;
 
-    // keep references so we can enable later
+    // References
     private JTabbedPane tabbedPane;
     private JButton backButton;
 
-    // Colors (match shipments look)
+    // Colors
     private static final Color PRIMARY      = new Color(10, 45, 50);
     private static final Color MAIN_BG      = new Color(245, 248, 250);
     private static final Color CARD_BG      = Color.WHITE;
@@ -62,7 +61,7 @@ public class CustomerProfilePanel extends JPanel {
     private JTextField phoneField;
     private JTextField emailField;
     private JTextField trnField;
-    private JComboBox<String> pickupCombo;  // dropdown
+    private JComboBox<String> pickupCombo;
 
     private JButton personalEnableBtn;
     private JButton personalSaveBtn;
@@ -117,7 +116,7 @@ public class CustomerProfilePanel extends JPanel {
     }
 
     // --------------------------------------------------------------------
-    // Header (same style as Shipments)
+    // Header
     // --------------------------------------------------------------------
     private JComponent buildHeader() {
         JPanel header = new JPanel(new BorderLayout());
@@ -137,7 +136,7 @@ public class CustomerProfilePanel extends JPanel {
         backButton.setBorder(new EmptyBorder(6, 14, 6, 14));
 
         if (forceAddress) {
-            // first-login address mode → can't go back yet
+            // first-login address mode → can't go back yet until address is filled
             backButton.setEnabled(false);
         } else {
             backButton.addActionListener(e ->
@@ -168,7 +167,7 @@ public class CustomerProfilePanel extends JPanel {
             tabbedPane.setEnabledAt(2, false);     // Security
             tabbedPane.setEnabledAt(3, false);     // Pickup
         } else {
-            // Normal behaviour → start on whichever tab was requested
+            // Normal behavior → start on whichever tab they moved to next
             switch (startTab) {
                 case ADDRESS  -> tabbedPane.setSelectedIndex(1);
                 case SECURITY -> tabbedPane.setSelectedIndex(2);
@@ -214,7 +213,7 @@ public class CustomerProfilePanel extends JPanel {
 
         // Pickup dropdown
         pickupCombo    = addLabeledCombo(card, "Pickup Location (Store)", gbc, 0, 3);
-        pickupCombo.setEnabled(false); // only when editing
+        pickupCombo.setEnabled(false);
 
         root.add(card, BorderLayout.CENTER);
 
@@ -532,8 +531,8 @@ public class CustomerProfilePanel extends JPanel {
     // --------------------------------------------------------------------
     private void setPersonalEditable(boolean editable) {
         // names and TRN stay read-only
-        firstNameField.setEditable(false);
-        lastNameField.setEditable(false);
+        firstNameField.setEditable(editable);
+        lastNameField.setEditable(editable);
         trnField.setEditable(false);
 
         phoneField.setEditable(editable);
@@ -562,7 +561,7 @@ public class CustomerProfilePanel extends JPanel {
     private void enablePersonalEdit(ActionEvent e) {
         setPersonalEditable(true);
         personalSaveBtn.setEnabled(true);
-        styleSecondaryButton(personalSaveBtn); // keep grey style
+        styleSecondaryButton(personalSaveBtn); 
     }
 
     private void enableAddressEdit(ActionEvent e) {
@@ -577,6 +576,9 @@ public class CustomerProfilePanel extends JPanel {
         styleSecondaryButton(securitySaveBtn);
     }
 
+    // --------------------------------------------------------------------
+    // Button handlers
+    // --------------------------------------------------------------------
     private void savePersonalInfo(ActionEvent e) {
         String first = firstNameField.getText().trim();
         String last  = lastNameField.getText().trim();
@@ -617,20 +619,32 @@ public class CustomerProfilePanel extends JPanel {
             return;
         }
 
-        // Update contact info on the model
+        // --- Update model ---
+        customer.setUsername(first + " " + last);
         customer.setPhone(phone);
         customer.setEmail(email);
 
         @SuppressWarnings("unused")
         String pickupLocation = (String) pickupCombo.getSelectedItem();
 
-        persistCustomer();
+        // --- Save to DB (and file backup) ---
+        boolean ok = customerController.updateCustomer(customer);
+        if (!ok) {
+            JOptionPane.showMessageDialog(this,
+                    "Could not save profile to the database. Please try again.",
+                    "Database Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
         setPersonalEditable(false);
         personalSaveBtn.setEnabled(false);
 
         JOptionPane.showMessageDialog(this,
                 "Profile updated successfully.",
                 "Saved", JOptionPane.INFORMATION_MESSAGE);
+
+        // refresh fields from (possibly reloaded) model
+        populateFromModel();
     }
 
     private void saveAddressInfo(ActionEvent e) {
@@ -639,8 +653,9 @@ public class CustomerProfilePanel extends JPanel {
         String state   = stateField.getText().trim();
         String country = countryField.getText().trim();
 
-       boolean isJamaica = country.equalsIgnoreCase("jamaica");
+        boolean isJamaica = country.equalsIgnoreCase("jamaica");
 
+        // basic required fields
         if (a1.isEmpty() || city.isEmpty() || country.isEmpty()) {
             JOptionPane.showMessageDialog(this,
                     "Please fill in all required address fields (*).",
@@ -648,13 +663,13 @@ public class CustomerProfilePanel extends JPanel {
             return;
         }
 
+        // state required only for non-Jamaica countries
         if (!isJamaica && state.isEmpty()) {
             JOptionPane.showMessageDialog(this,
                     "State is required for countries outside Jamaica.",
                     "Validation Error", JOptionPane.WARNING_MESSAGE);
             return;
         }
-
 
         String encoded = String.join(" | ",
                 a1,
@@ -664,9 +679,16 @@ public class CustomerProfilePanel extends JPanel {
                 zipField.getText().trim(),
                 country
         );
-        customer.setAddress(encoded);
 
-        persistCustomer();
+        // --- Save to DB (and file backup) via controller ---
+        boolean ok = customerController.updateAddress(customer, encoded);
+        if (!ok) {
+            JOptionPane.showMessageDialog(this,
+                    "Could not save address to the database. Please try again.",
+                    "Database Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
         setAddressEditable(false);
         addressSaveBtn.setEnabled(false);
 
@@ -674,7 +696,7 @@ public class CustomerProfilePanel extends JPanel {
                 "Address updated successfully.",
                 "Saved", JOptionPane.INFORMATION_MESSAGE);
 
-        // If we were in "force address" mode, unlock the rest of the screen now
+        // If we were forcing address on first login, unlock everything
         if (forceAddress) {
             forceAddress = false;
             if (tabbedPane != null) {
@@ -695,13 +717,6 @@ public class CustomerProfilePanel extends JPanel {
         String newPwd  = new String(newPwdField.getPassword());
         String confirm = new String(confirmPwdField.getPassword());
 
-        if (!current.equals(customer.getPassword())) {
-            JOptionPane.showMessageDialog(this,
-                    "Current password is incorrect.",
-                    "Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
         if (newPwd.isEmpty()) {
             JOptionPane.showMessageDialog(this,
                     "New password cannot be empty.",
@@ -716,8 +731,14 @@ public class CustomerProfilePanel extends JPanel {
             return;
         }
 
-        customer.setPassword(newPwd);
-        persistCustomer();
+        // --- Update DB (and file backup) via controller ---
+        boolean ok = customerController.changePassword(customer, current, newPwd);
+        if (!ok) {
+            JOptionPane.showMessageDialog(this,
+                    "Current password is incorrect or database error occurred.",
+                    "Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
 
         setSecurityEditable(false);
         securitySaveBtn.setEnabled(false);
@@ -741,7 +762,6 @@ public class CustomerProfilePanel extends JPanel {
                 break;
             }
         }
-        FileManager.saveCustomers(all);
         customerController.reloadCustomers();
     }
 

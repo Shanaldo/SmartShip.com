@@ -1,54 +1,61 @@
 package view.panel;
 
 import javax.swing.*;
-import javax.swing.table.*;
+import javax.swing.table.DefaultTableModel;
+import javax.swing.table.JTableHeader;
 import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.util.List;
 
-import controller.*;
-import model.*;
-import storage.*;
+import controller.ShipmentController;
+import model.Customer;
+import model.Payment;
+import model.Shipment;
+import storage.FileManager;
+import storage.PaymentDAO;
+import storage.ReceiptGenerator;
 import view.SmartShipMainFrame;
 import view.util.ButtonColumn;
 
+/**
+ * CustomerPaymentHistoryPanel
+ * ---------------------------
+ * Shows all completed payments for the logged-in customer.
+ * Data is loaded from the payments table via PaymentDAO.
+ */
 public class CustomerPaymentPanel extends JPanel {
 
     private final SmartShipMainFrame mainFrame;
     private final Customer customer;
-
-    @SuppressWarnings("unused")
     private final ShipmentController shipmentController;
-    @SuppressWarnings("unused")
-    private final PaymentController paymentController;
+    private final PaymentDAO paymentDAO = new PaymentDAO();
 
     private JTable historyTable;
     private DefaultTableModel historyModel;
 
-    // --- Palette ---
+    // Palette
     private static final Color PRIMARY  = new Color(10, 45, 50);
     private static final Color BG_SOFT  = new Color(240, 245, 244);
     private static final Color FIELD_BG = Color.WHITE;
     private static final Color BORDER   = new Color(205, 212, 215);
 
     public CustomerPaymentPanel(SmartShipMainFrame mainFrame,
-                                Customer customer,
-                                ShipmentController shipmentController,
-                                PaymentController paymentController) {
+                                       Customer customer,
+                                       ShipmentController shipmentController) {
         this.mainFrame = mainFrame;
         this.customer = customer;
         this.shipmentController = shipmentController;
-        this.paymentController  = paymentController;
 
         initUI();
-        loadPaymentHistory();
+        loadHistory();
     }
 
+    // ====================== UI ======================
     private void initUI() {
         setLayout(new BorderLayout());
         setBackground(BG_SOFT);
 
-        // ===== Header =====
+        // Header
         JPanel header = new JPanel(new BorderLayout());
         header.setBackground(PRIMARY);
         header.setBorder(BorderFactory.createEmptyBorder(12, 20, 12, 20));
@@ -64,32 +71,32 @@ public class CustomerPaymentPanel extends JPanel {
         JButton refreshBtn = outlineButton("Refresh");
         JButton backBtn    = outlineButton("Back");
 
-        refreshBtn.addActionListener(e -> loadPaymentHistory());
-        backBtn.addActionListener(e -> mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
+        refreshBtn.addActionListener(e -> loadHistory());
+        backBtn.addActionListener(e ->
+                mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
 
         headerBtns.add(refreshBtn);
         headerBtns.add(backBtn);
         header.add(headerBtns, BorderLayout.EAST);
+
         add(header, BorderLayout.NORTH);
 
-        // ===== History Table =====
-        JPanel historyPanel = new JPanel(new BorderLayout());
-
+        // Table
         historyModel = new DefaultTableModel(
-                new String[]{"Shipment ID", "Amount (JMD)", "Method", "Status", "Date", "Action"}, 0
+                new String[]{"Shipment ID", "Amount (JMD)", "Method",
+                        "Status", "Date", "Action"}, 0
         ) {
             @Override public boolean isCellEditable(int row, int col) {
-                return col == 5; // Only “Action” column is editable (button)
+                return col == 5;
             }
         };
 
         historyTable = createStyledTable(historyModel);
-        JScrollPane historyScroll = new JScrollPane(historyTable);
-        historyScroll.setBorder(BorderFactory.createEmptyBorder(10, 20, 10, 20));
-        historyPanel.add(historyScroll, BorderLayout.CENTER);
-        add(historyPanel, BorderLayout.CENTER);
+        JScrollPane scrollPane = new JScrollPane(historyTable);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder(10, 20, 10, 20));
+        add(scrollPane, BorderLayout.CENTER);
 
-        // === Add “View Receipt” Button Column ===
+        // Button column for "View Receipt"
         Action viewReceiptAction = new AbstractAction("View Receipt") {
             @Override
             public void actionPerformed(ActionEvent e) {
@@ -101,7 +108,6 @@ public class CustomerPaymentPanel extends JPanel {
         new ButtonColumn(historyTable, viewReceiptAction, 5);
     }
 
-    // ---- Table Styling ----
     private JTable createStyledTable(DefaultTableModel model) {
         JTable table = new JTable(model);
         table.setRowHeight(28);
@@ -121,7 +127,6 @@ public class CustomerPaymentPanel extends JPanel {
         return table;
     }
 
-    // ---- Buttons ----
     private JButton outlineButton(String text) {
         JButton b = new JButton(text);
         b.setFont(new Font("Segoe UI", Font.BOLD, 13));
@@ -136,50 +141,51 @@ public class CustomerPaymentPanel extends JPanel {
         return b;
     }
 
-    // ===================== DATA LOADER =====================
-    private void loadPaymentHistory() {
+    // ====================== DATA LOADING ======================
+    private void loadHistory() {
         historyModel.setRowCount(0);
-        List<Payment> payments = FileManager.loadPayments();
 
-        for (Payment p : payments) {
-            if (p.getCustomerTrn() != null &&
-                p.getCustomerTrn().equalsIgnoreCase(customer.getTrn()) &&
-                p.getStatus().equalsIgnoreCase("Completed")) {
+        // Completed payments for this customer from DB
+        List<Payment> payments = paymentDAO.findCompleted(customer.getTrn());
 
-                historyModel.addRow(new Object[]{
-                        p.getShipmentId(),
-                        String.format("%.2f", p.getAmount()),
-                        p.getMethod(),
-                        p.getStatus(),
-                        p.getFormattedDate(),
-                        "View Receipt"
-                });
-            }
+        if (payments.isEmpty()) {
+            historyModel.addRow(new Object[]{"—", "—", "—", "—",
+                    "No Payment History", ""});
+            return;
         }
 
-        if (historyModel.getRowCount() == 0) {
-            historyModel.addRow(new Object[]{"—", "—", "—", "—", "No Payment History", ""});
+        for (Payment p : payments) {
+            historyModel.addRow(new Object[]{
+                    p.getShipmentId(),
+                    String.format("%.2f", p.getAmount()),
+                    safe(p.getMethod()),
+                    safe(p.getStatus()),
+                    p.getFormattedDate(),
+                    "View Receipt"
+            });
         }
     }
 
-    // ===================== VIEW RECEIPT =====================
+    // ====================== VIEW RECEIPT ======================
     private void viewReceiptFor(String shipmentId) {
+        // Find the shipment in file (shipments are still file-backed)
         List<Shipment> shipments = FileManager.loadShipments();
         Shipment shipment = shipments.stream()
                 .filter(s -> String.valueOf(s.getShipmentId()).equalsIgnoreCase(shipmentId)
-                        || (s.getTrackingNumber() != null && s.getTrackingNumber().equalsIgnoreCase(shipmentId)))
+                        || (s.getTrackingNumber() != null
+                        && s.getTrackingNumber().equalsIgnoreCase(shipmentId)))
                 .findFirst()
                 .orElse(null);
 
-        List<Payment> payments = FileManager.loadPayments();
-        Payment payment = payments.stream()
+        // Find matching payment again (by shipment and TRN)
+        Payment payment = paymentDAO.findCompleted(customer.getTrn()).stream()
                 .filter(p -> p.getShipmentId().equalsIgnoreCase(shipmentId))
                 .findFirst()
                 .orElse(null);
 
         if (shipment == null || payment == null) {
             JOptionPane.showMessageDialog(this,
-                    "Receipt not found for this shipment.",
+                    "Receipt data incomplete or missing.",
                     "Not Found",
                     JOptionPane.ERROR_MESSAGE);
             return;
@@ -196,6 +202,11 @@ public class CustomerPaymentPanel extends JPanel {
         scrollPane.setPreferredSize(new Dimension(600, 500));
 
         JOptionPane.showMessageDialog(this, scrollPane,
-                "Receipt for Shipment " + shipmentId, JOptionPane.INFORMATION_MESSAGE);
+                "Receipt for Shipment " + shipmentId,
+                JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private String safe(String s) {
+        return (s == null) ? "" : s;
     }
 }

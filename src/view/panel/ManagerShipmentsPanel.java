@@ -16,8 +16,7 @@ import controller.DriverController;
 import model.Manager;
 import model.Shipment;
 import model.Customer;
-import model.Driver;                
-import storage.FileManager;
+import model.Driver;
 import view.SmartShipMainFrame;
 
 /**
@@ -28,10 +27,8 @@ import view.SmartShipMainFrame;
  * Features:
  *  - Table of all shipments
  *  - Filter by status, tracking #, customer name
- *  - Update shipment status
- *  - Assign / change driver (via real Driver records)
- *
- * (Reads/writes shipments.txt via FileManager.)
+ *  - Update shipment status (via ShipmentController -> DB)
+ *  - Assign / change driver (currently still persists via file backup)
  */
 public class ManagerShipmentsPanel extends JPanel {
 
@@ -73,7 +70,7 @@ public class ManagerShipmentsPanel extends JPanel {
     }
 
     // ----------------------------------------------------------------
-    // Header bar (like other screens)
+    // Header bar
     // ----------------------------------------------------------------
     private JComponent buildHeader() {
         JPanel header = new JPanel(new BorderLayout());
@@ -92,11 +89,7 @@ public class ManagerShipmentsPanel extends JPanel {
 
         refreshBtn.addActionListener(e -> {
             if (shipmentController != null) {
-                try {
-                    shipmentController.reload();
-                } catch (NoSuchMethodError ignored) {
-                    // If your ShipmentController doesn't have reload(), you can remove this.
-                }
+                shipmentController.reload();   // reload from DB
             }
             loadShipmentsIntoTable();
         });
@@ -257,7 +250,7 @@ public class ManagerShipmentsPanel extends JPanel {
         JButton b = new JButton(text);
         b.setFont(new Font("Segoe UI", Font.BOLD, 13));
         b.setForeground(Color.WHITE);
-        b.setBackground(new Color(10, 45, 50)); // SmartShip dark green
+        b.setBackground(new Color(10, 45, 50)); 
         b.setFocusPainted(false);
         b.setContentAreaFilled(false);
         b.setOpaque(true);
@@ -271,7 +264,7 @@ public class ManagerShipmentsPanel extends JPanel {
         b.setText(text);
         b.setFont(new Font("Segoe UI", Font.BOLD, 13));
 
-        b.setForeground(new Color(10, 45, 50)); // dark green text
+        b.setForeground(new Color(10, 45, 50));
         b.setBackground(Color.WHITE);
 
         b.setFocusPainted(false);
@@ -289,13 +282,14 @@ public class ManagerShipmentsPanel extends JPanel {
     }
 
     // ----------------------------------------------------------------
-    // Data loading + filtering
+    // Data loading + filtering (DB)
     // ----------------------------------------------------------------
     private void loadShipmentsIntoTable() {
         shipmentModel.setRowCount(0);
 
-        // Load all shipments from file
-        List<Shipment> all = FileManager.loadShipments();
+        // Reload from DB via controller
+        shipmentController.reload();
+        List<Shipment> all = shipmentController.getAllShipments();
 
         String statusSel   = (String) statusFilter.getSelectedItem();
         String trackingTxt = trackingFilterField.getText().trim();
@@ -321,7 +315,7 @@ public class ManagerShipmentsPanel extends JPanel {
                     .collect(Collectors.toList());
         }
 
-        // Filter by customer (username acting as full name)
+        // Filter by customer (username)
         if (!customerTxt.isEmpty()) {
             String ct = customerTxt.toLowerCase();
             filtered = filtered.stream()
@@ -335,7 +329,7 @@ public class ManagerShipmentsPanel extends JPanel {
         }
 
         if (filtered.isEmpty()) {
-            shipmentModel.addRow(new Object[]{
+            shipmentModel.addRow(new Object[] {
                     "—", "—", "No shipments found", "", "", "", "", "", ""
             });
             return;
@@ -359,7 +353,7 @@ public class ManagerShipmentsPanel extends JPanel {
                 driverDisplay = safe(s.getAssignedDriver());
             }
 
-            shipmentModel.addRow(new Object[]{
+            shipmentModel.addRow(new Object[] {
                     s.getShipmentId(),
                     safe(s.getTrackingNumber()),
                     customerName,
@@ -374,9 +368,9 @@ public class ManagerShipmentsPanel extends JPanel {
     }
 
     // ----------------------------------------------------------------
-    // Actions: update status / assign driver
+    // Helpers: get selected shipment (via controller/DB)
     // ----------------------------------------------------------------
-    private Shipment getSelectedShipmentFromFile() {
+    private Shipment getSelectedShipment() {
         int row = shipmentTable.getSelectedRow();
         if (row == -1) {
             JOptionPane.showMessageDialog(this,
@@ -403,22 +397,20 @@ public class ManagerShipmentsPanel extends JPanel {
             return null;
         }
 
-        // Reload all shipments and find the one we selected
-        List<Shipment> all = FileManager.loadShipments();
-        for (Shipment s : all) {
-            if (s.getShipmentId() == shipmentId) {
-                return s;
-            }
+        Shipment s = shipmentController.getShipmentById(shipmentId);
+        if (s == null) {
+            JOptionPane.showMessageDialog(this,
+                    "Shipment not found in database.",
+                    "Error", JOptionPane.ERROR_MESSAGE);
         }
-
-        JOptionPane.showMessageDialog(this,
-                "Shipment not found in file.",
-                "Error", JOptionPane.ERROR_MESSAGE);
-        return null;
+        return s;
     }
 
+    // ----------------------------------------------------------------
+    // Actions: update status / assign driver
+    // ----------------------------------------------------------------
     private void handleUpdateStatus(ActionEvent e) {
-        Shipment target = getSelectedShipmentFromFile();
+        Shipment target = getSelectedShipment();
         if (target == null) return;
 
         String[] statuses = {
@@ -451,14 +443,18 @@ public class ManagerShipmentsPanel extends JPanel {
         );
         if (confirm != JOptionPane.YES_OPTION) return;
 
-        List<Shipment> all = FileManager.loadShipments();
-        for (Shipment s : all) {
-            if (s.getShipmentId() == target.getShipmentId()) {
-                s.setStatus(newStatus.trim());
-                break;
-            }
+        // Update status via controller -> DB (and backup/file)
+        Shipment updated = shipmentController.updateShipmentStatusByIdOrTracking(
+                String.valueOf(target.getShipmentId()),
+                newStatus.trim()
+        );
+
+        if (updated == null) {
+            JOptionPane.showMessageDialog(this,
+                    "Failed to update shipment status in database.",
+                    "Error", JOptionPane.ERROR_MESSAGE);
+            return;
         }
-        FileManager.saveShipments(all);
 
         loadShipmentsIntoTable();
 
@@ -468,7 +464,7 @@ public class ManagerShipmentsPanel extends JPanel {
     }
 
     private void handleAssignDriver(ActionEvent e) {
-        Shipment target = getSelectedShipmentFromFile();
+        Shipment target = getSelectedShipment();
         if (target == null) return;
 
         String trackingNumber = target.getTrackingNumber();
@@ -515,7 +511,7 @@ public class ManagerShipmentsPanel extends JPanel {
 
         Driver selectedDriver = availableDrivers.get(selectedIndex);
 
-        // Double-check capacity at the moment of assignment
+        // Double-check capacity right now
         if (!selectedDriver.hasCapacity()) {
             JOptionPane.showMessageDialog(this,
                     "This driver is now at full capacity. Please choose another driver.",
@@ -537,21 +533,24 @@ public class ManagerShipmentsPanel extends JPanel {
         );
         if (confirm != JOptionPane.YES_OPTION) return;
 
-        // --- Update shipment in file ---
-        List<Shipment> allShipments = FileManager.loadShipments();
+        // --- UPDATE SHIPMENT IN DB VIA CONTROLLER ---
+        boolean okDb = shipmentController.assignDriverToShipment(
+                target.getShipmentId(),
+                newLicence,      // driver_id in DB = licence
+                newDriverName    // assigned_driver (display name)
+        );
 
-        String oldLicence = target.getDriverLicense();
-
-        for (Shipment s : allShipments) {
-            if (s.getShipmentId() == target.getShipmentId()) {
-                s.setAssignedDriver(newDriverName);
-                s.setDriverLicense(newLicence);
-                break;
-            }
+        if (!okDb) {
+            JOptionPane.showMessageDialog(this,
+                    "Failed to assign driver in database.",
+                    "Database Error",
+                    JOptionPane.ERROR_MESSAGE);
+            return;
         }
-        FileManager.saveShipments(allShipments);
 
-        // --- Update drivers in controller/file ---
+        // --- Update drivers in controller/DB ---
+
+        String oldLicence = target.getDriverLicense(); 
 
         // 1) Remove this package from old driver (if different)
         if (oldLicence != null && !oldLicence.isBlank()
@@ -581,7 +580,7 @@ public class ManagerShipmentsPanel extends JPanel {
             }
         }
 
-        // Refresh UI
+        // Refresh UI (reloads from DB)
         loadShipmentsIntoTable();
 
         JOptionPane.showMessageDialog(this,
