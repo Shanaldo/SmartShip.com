@@ -97,7 +97,7 @@ public class Driver extends User {
                 }
                 break;
             default:
-                // Unknown type – leave as is (manager can set manually if needed)
+                // Unknown type – leave as is (manager can set manually enter it if needed)
                 if (vehicleCapacity < 0) {
                     vehicleCapacity = 0;
                 }
@@ -134,7 +134,7 @@ public class Driver extends User {
     public String getPhoneNumber() { return phoneNumber; }
     public void setPhoneNumber(String phoneNumber) { this.phoneNumber = phoneNumber; }
 
-    /** New canonical method name. */
+    /** canonical method name. */
     public int getNumOfPackages() { return assignedPackageTrackingNumbers.size(); }
 
     /** Backwards-compatible alias used by ManagerDriversPanel. */

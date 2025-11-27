@@ -10,7 +10,11 @@ import java.util.Date;
  * Shipment
  * --------
  * Represents a package shipment created by a customer.
- * Used by ShipmentController and stored in shipments.txt.
+ *
+ * Used by:
+ *  - ShipmentController
+ *  - File backup (shipments.txt via toCSV)
+ *  - Database (table: shipment)
  *
  * CSV layout (current):
  *  0  - shipmentId
@@ -39,6 +43,10 @@ public class Shipment implements Serializable {
 
     private int shipmentId;
     private Customer customer;
+
+    // used when we load from DB but don’t build the Customer object
+    private String customerIdForDb;
+
     private String senderName;
     private String senderPhone;
     private String senderAddress;
@@ -54,16 +62,16 @@ public class Shipment implements Serializable {
     private String status;        // e.g. "Pending", "Processed", "Paid", "Delivered"
     private String assignedDriver;   // driver display name
     private String trackingNumber;
-    private double distance;
+    private double distance;      // km
 
-    // NEW: driver licence number (unique ID for driver)
+    // driver licence number (we map this to driver_id in the DB)
     private String driverLicense;
 
     // Payment-related fields
     private double amountPaid;
     private Date paymentDate;
 
-    // Shipment creation date
+    // Shipment creation date (for UI; DB has created_at timestamp too)
     private LocalDateTime createdDate;
 
     public Shipment() {
@@ -72,7 +80,6 @@ public class Shipment implements Serializable {
 
     /**
      * Legacy-style constructor (no driverLicense).
-     * Existing code that calls this will still compile.
      */
     public Shipment(int shipmentId, Customer customer,
                     String senderName, String senderPhone, String senderAddress,
@@ -89,7 +96,7 @@ public class Shipment implements Serializable {
     }
 
     /**
-     * New constructor including driverLicense.
+     * Constructor including driverLicense.
      */
     public Shipment(int shipmentId, Customer customer,
                     String senderName, String senderPhone, String senderAddress,
@@ -125,6 +132,10 @@ public class Shipment implements Serializable {
     // --- Distance ---
     public double getDistance() { return distance; }
     public void setDistance(double distance) { this.distance = distance; }
+
+    // Wrappers
+    public double getDistanceKm() { return distance; }
+    public void setDistanceKm(double distanceKm) { this.distance = distanceKm; }
 
     // --- Getters / Setters ---
     public int getShipmentId() { return shipmentId; }
@@ -184,13 +195,34 @@ public class Shipment implements Serializable {
     public Date getPaymentDate() { return paymentDate; }
     public void setPaymentDate(Date paymentDate) { this.paymentDate = paymentDate; }
 
-    // NEW: driver license
     public String getDriverLicense() { return driverLicense; }
     public void setDriverLicense(String driverLicense) { this.driverLicense = driverLicense; }
 
     /** TRN helper for controllers */
     public String getCustomerTrn() {
         return (customer != null) ? customer.getTrn() : "";
+    }
+
+    // === DB helpers ===
+
+    /** Which customer_id should we store in the shipment table? */
+    public String getCustomerIdForDb() {
+        if (customer != null &&
+            customer.getCustomerId() != null &&
+            !customer.getCustomerId().isBlank()) {
+            return customer.getCustomerId();
+        }
+        return customerIdForDb;
+    }
+
+    /** Used by DAO when reading from DB. */
+    public void setCustomerIdForDb(String customerIdForDb) {
+        this.customerIdForDb = customerIdForDb;
+    }
+
+    /** Which driver_id should we store? (we’re using licence as driver_id) */
+    public String getDriverIdForDb() {
+        return driverLicense;
     }
 
     /** Convenience for UIs */
@@ -256,38 +288,31 @@ public class Shipment implements Serializable {
     }
 
     /**
-     * Convert to CSV line for storage.
-     * paymentDate includes time (HH:mm:ss).
-     * NOTE: driverLicense is appended at the end to avoid breaking older indexes.
+     * Convert to CSV line for storage (file backup).
      */
     public String toCSV() {
         return String.join(",",
-            String.valueOf(getShipmentId()),
-            safe(getCustomer() != null ? getCustomer().getUsername() : ""),
-            safe(getSenderName()),
-            safe(getSenderPhone()),
-            safe(getSenderAddress()),
-            safe(getRecipientName()),
-            safe(getRecipientPhone()),
-            safe(getRecipientAddress()),
-            String.valueOf(getWeight()),
-            String.valueOf(getLength()),
-            String.valueOf(getWidth()),
-            String.valueOf(getHeight()),
-            String.valueOf(getDistance()),
-            safe(getType()),
-            safe(getZone()),
-            safe(getStatus()),
-
-       
-            safe(getAssignedDriver()),
-            safe(getTrackingNumber()),
-
-            String.valueOf(getAmountPaid()),
-            formatDate(getPaymentDate()),
-
-    
-            safe(getDriverLicense())
+                String.valueOf(getShipmentId()),
+                safe(getCustomer() != null ? getCustomer().getUsername() : ""),
+                safe(getSenderName()),
+                safe(getSenderPhone()),
+                safe(getSenderAddress()),
+                safe(getRecipientName()),
+                safe(getRecipientPhone()),
+                safe(getRecipientAddress()),
+                String.valueOf(getWeight()),
+                String.valueOf(getLength()),
+                String.valueOf(getWidth()),
+                String.valueOf(getHeight()),
+                String.valueOf(getDistance()),
+                safe(getType()),
+                safe(getZone()),
+                safe(getStatus()),
+                safe(getAssignedDriver()),
+                safe(getTrackingNumber()),
+                String.valueOf(getAmountPaid()),
+                formatDate(getPaymentDate()),
+                safe(getDriverLicense())
         );
     }
 
