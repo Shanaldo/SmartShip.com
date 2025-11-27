@@ -131,7 +131,7 @@ public class FileManager {
                     c.setTrn(trn);
                     c.setPhone(phone);
 
-                    // Optional address (new format: 6th column)
+                    // Address (new format: 6th column)
                     if (parts.length >= 6) {
                         c.setAddress(parts[5].trim());
                     } else {
@@ -274,7 +274,7 @@ public class FileManager {
         }
     }
 
-    /** Optional helper – append a single driver. */
+    /** Helper – append a single driver. */
     public static void appendDriver(Driver d) {
         ensureFileExists(DRIVER_FILE);
         try (BufferedWriter writer = new BufferedWriter(

@@ -50,7 +50,7 @@ public class InvoiceGenerator {
     }
 
     /**
-     * Returns a formatted invoice as plain text (for display in a popup or console).
+     * Returns a formatted invoice as plain text (for display in a popup.
      */
     public static String getInvoiceText(Customer customer, Shipment shipment, double amountDue) {
         return String.format(
