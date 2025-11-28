@@ -5,13 +5,6 @@ import java.awt.event.*;
 import javax.swing.*;
 import javax.swing.table.*;
 
-/**
- * ButtonColumn Helper
- * -------------------
- * Enables clickable buttons inside JTable cells.
- * Use:
- *   new ButtonColumn(table, action, columnIndex);
- */
 public class ButtonColumn extends AbstractCellEditor implements TableCellRenderer, TableCellEditor, ActionListener {
     private final JTable table;
     private final Action action;
@@ -33,16 +26,15 @@ public class ButtonColumn extends AbstractCellEditor implements TableCellRendere
         columnModel.getColumn(column).setCellEditor(this);
     }
 
-    /** Creates consistent light-themed buttons for table cells */
     private JButton createStyledButton() {
         JButton btn = new JButton();
         btn.setFocusPainted(false);
         btn.setFont(new Font("Segoe UI", Font.BOLD, 12));
-        btn.setForeground(Color.BLACK); // text color
-        btn.setBackground(new Color(245, 245, 245)); // light gray background
-        btn.setBorder(BorderFactory.createLineBorder(new Color(10, 45, 50), 1)); // thin dark border
+        btn.setForeground(Color.BLACK);
+        btn.setBackground(new Color(245, 245, 245)); 
+        btn.setBorder(BorderFactory.createLineBorder(new Color(10, 45, 50), 1)); 
         btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btn.setOpaque(true); // ensure background color shows up
+        btn.setOpaque(true); 
         return btn;
     }
 
@@ -52,7 +44,7 @@ public class ButtonColumn extends AbstractCellEditor implements TableCellRendere
         renderButton.setText((value == null) ? "" : value.toString());
         if (isSelected) {
             renderButton.setForeground(Color.BLACK);
-            renderButton.setBackground(new Color(225, 235, 235)); // slight highlight
+            renderButton.setBackground(new Color(225, 235, 235));
         } else {
             renderButton.setForeground(Color.BLACK);
             renderButton.setBackground(new Color(245, 245, 245));
@@ -66,7 +58,7 @@ public class ButtonColumn extends AbstractCellEditor implements TableCellRendere
         editButton.setText(text);
         editingRow = row;
         editButton.setForeground(Color.BLACK);
-        editButton.setBackground(new Color(230, 230, 230)); // subtle edit state
+        editButton.setBackground(new Color(230, 230, 230)); 
         return editButton;
     }
 
