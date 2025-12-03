@@ -7,15 +7,12 @@ import java.awt.event.*;
 import controller.*;
 import model.*;
 import view.SmartShipMainFrame;
+import java.io.*;
+import java.net.Socket;
 
-/**
- * LoginPanel — Modern SmartShip Jamaica UI
- * ----------------------------------------
- * Inspired by clean web-style login pages:
- * - Centered floating card with soft shadow and rounded corners
- * - Gradient background
- * - Consistent SmartShip green accents
- * - Placeholders
+/*
+ * LoginPanel 
+ * ---------------
  */
 public class LoginPanel extends JPanel {
 
@@ -23,6 +20,11 @@ public class LoginPanel extends JPanel {
     private JPasswordField passwordField;
     private JButton loginButton, signupButton, clearButton;
     private JLabel messageLabel;
+
+    // Networking
+    private Socket socket;
+    private ObjectOutputStream out;
+    private ObjectInputStream in;
 
     private final SmartShipMainFrame mainFrame;
     private final UserController userController;
@@ -45,6 +47,17 @@ public class LoginPanel extends JPanel {
         this.userController = userController;
         this.customerController = customerController;
 
+        // connect to the server
+        try {
+            socket = new Socket("127.0.0.1", 8040);   
+            out = new ObjectOutputStream(socket.getOutputStream());
+            out.flush();
+            in  = new ObjectInputStream(socket.getInputStream());
+            System.out.println("[Client] Connected to SmartShip server.");
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+
         setLayout(new GridBagLayout());
         setOpaque(false);
 
@@ -53,7 +66,7 @@ public class LoginPanel extends JPanel {
         registerListeners();
     }
 
-    // Convenience overloads (kept for existing calls)
+   
     public LoginPanel(SmartShipMainFrame mainFrame, UserController userController) {
         this(mainFrame, userController, mainFrame.getCustomerController());
     }
@@ -99,11 +112,9 @@ public class LoginPanel extends JPanel {
                 super.paintComponent(g);
                 Graphics2D g2d = (Graphics2D) g.create();
 
-                // Drop shadow
                 g2d.setColor(new Color(0, 0, 0, 30));
                 g2d.fillRoundRect(5, 5, getWidth() - 10, getHeight() - 10, 25, 25);
 
-                // Card background
                 g2d.setColor(Color.WHITE);
                 g2d.fillRoundRect(0, 0, getWidth() - 10, getHeight() - 10, 25, 25);
 
@@ -122,7 +133,7 @@ public class LoginPanel extends JPanel {
         gbc.gridy = 0;
         gbc.gridwidth = 2;
 
-        // Logo
+
         ImageIcon rawLogo = new ImageIcon("src/image/SmartShipJA.png");
         Image scaledImage = rawLogo.getImage().getScaledInstance(310, 90, Image.SCALE_SMOOTH);
         ImageIcon logo = new ImageIcon(scaledImage);
@@ -131,18 +142,16 @@ public class LoginPanel extends JPanel {
         logoLabel.setHorizontalAlignment(JLabel.CENTER);
         card.add(logoLabel, gbc);
 
-        // Divider / title line
         gbc.gridy++;
         JLabel title = new JLabel("___________________________________", JLabel.CENTER);
         title.setFont(new Font("Segoe UI Semibold", Font.BOLD, 22));
         title.setForeground(PRIMARY);
         card.add(title, gbc);
 
-        // Message
         gbc.gridy++;
         card.add(messageLabel, gbc);
 
-        // Username + password
+        
         gbc.gridwidth = 1;
         gbc.gridy++;
         gbc.gridx = 0;
@@ -162,7 +171,7 @@ public class LoginPanel extends JPanel {
         gbc.gridx = 1;
         card.add(passwordField, gbc);
 
-        // Buttons row
+        
         gbc.gridy++;
         gbc.gridx = 0;
         gbc.gridwidth = 2;
@@ -304,9 +313,7 @@ public class LoginPanel extends JPanel {
             return;
         }
 
-        // Reload users
-        userController.reloadCustomers();
-        Object user = userController.login(identifier, password);
+        Object user = requestLoginFromServer(identifier, password);
 
         // ================= CUSTOMER =================
         if (user instanceof Customer c) {
@@ -316,27 +323,26 @@ public class LoginPanel extends JPanel {
                     c.getAddress().trim().isEmpty();
 
             if (missingAddress) {
-                // Show warning message
+      
                 showMessage(
                         "Welcome, " + c.getUsername() + "! Please complete your address.",
                         new Color(255, 140, 0)
                 );
 
-                // Send directly to Profile → Address tab
-                    new Timer(700, e -> mainFrame.switchPanel(
-                    new CustomerProfilePanel(
-                            mainFrame,
-                            c,
-                            mainFrame.getCustomerController(),
-                            CustomerProfilePanel.Tab.ADDRESS,
-                            true
-                    )
-            )) {{
-                setRepeats(false);
-                start();
-            }};
+                new Timer(700, e -> mainFrame.switchPanel(
+                        new CustomerProfilePanel(
+                                mainFrame,
+                                c,
+                                mainFrame.getCustomerController(),
+                                CustomerProfilePanel.Tab.ADDRESS,
+                                true
+                        )
+                )) {{
+                    setRepeats(false);
+                    start();
+                }};
             } else {
-                // Normal login path
+          
                 showMessage("Welcome, " + c.getUsername() + "!", new Color(0, 128, 0));
                 new Timer(700, e -> mainFrame.switchPanel(
                         new CustomerDashboardPanel(mainFrame, c)
@@ -391,12 +397,8 @@ public class LoginPanel extends JPanel {
 
         // ================= FAIL =================
         showMessage("Invalid credentials. Try again.", Color.RED);
-    } 
+    }
 
-    /**
-     * Shared logic for successful driver logins.
-     * Forces a password change if they're still using the default.
-     */
     private void handleDriverLogin(Driver d, String passwordUsed) {
         boolean usingDefault =
                 "driver123".equals(passwordUsed) ||
@@ -433,5 +435,52 @@ public class LoginPanel extends JPanel {
     private void showMessage(String text, Color color) {
         messageLabel.setText(text);
         messageLabel.setForeground(color);
+    }
+
+    // ----------------------------------------------------
+    // Networking helper
+    // ----------------------------------------------------
+    private Object requestLoginFromServer(String identifier, String password) {
+        if (socket == null || out == null || in == null) {
+            try {
+                userController.reloadCustomers();
+            } catch (Exception ignored) {}
+            return userController.login(identifier, password);
+        }
+
+        try {
+            out.writeUTF("LOGIN");
+            out.writeUTF(identifier);
+            out.writeUTF(password);
+            out.flush();
+
+   
+            boolean success = in.readBoolean();
+            if (!success) {
+                return null;
+            }
+
+            String role = in.readUTF();
+
+            switch (role) {
+                case "CUSTOMER":
+                    return (Customer) in.readObject();
+                case "CLERK":
+                    return (Clerk) in.readObject();
+                case "MANAGER":
+                    return (Manager) in.readObject();
+                case "DRIVER":
+                    return (Driver) in.readObject();
+                default:
+                    return null;
+            }
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            try {
+                userController.reloadCustomers();
+            } catch (Exception ignored) {}
+            return userController.login(identifier, password);
+        }
     }
 }
