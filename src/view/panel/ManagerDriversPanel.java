@@ -1,593 +1,186 @@
 package view.panel;
 
+import controller.DriverController;
+import model.Driver;
+import model.Manager;
+import model.Shipment;
+import view.SmartShipMainFrame;
+import view.util.Theme;
+import view.util.UI;
+
 import javax.swing.*;
-import javax.swing.border.EmptyBorder;
 import javax.swing.table.DefaultTableModel;
-import javax.swing.table.JTableHeader;
 import java.awt.*;
-import java.awt.event.ActionEvent;
 import java.util.ArrayList;
 import java.util.List;
 
-import controller.DriverController;
-import model.Manager;
-import model.Driver;
-import view.SmartShipMainFrame;
-
+/**
+ * ManagerDriversPanel  ("Drivers & Vehicles")
+ * -------------------
+ * Add, edit and remove drivers. The right-hand side lists the packages the
+ * selected driver is carrying right now (worked out from the shipment table).
+ */
 public class ManagerDriversPanel extends JPanel {
 
-    // Theme
-    private static final Color PRIMARY    = new Color(10, 45, 50);
-    private static final Color MAIN_BG    = new Color(245, 248, 250);
-    private static final Color CARD_BG    = Color.WHITE;
-    private static final Color BORDER     = new Color(210, 215, 220);
-    private static final Color TABLE_GRID = new Color(232, 235, 238);
+    private final SmartShipMainFrame frame;
+    private final DriverController controller;
+    private final DefaultTableModel model = UI.model("Name", "Licence #", "Phone", "Vehicle", "Load", "Status");
+    private final JTable table = UI.table(model, "No drivers yet. Click \"Add driver\".");
+    private final List<Driver> rows = new ArrayList<>();
+    private final JTextField search = UI.searchField("Name, licence or phone");
+    private final DefaultListModel<String> packages = new DefaultListModel<>();
+    private final JLabel packagesTitle = UI.title("Current packages");
 
-    private final SmartShipMainFrame mainFrame;
-    private final Manager manager;
-
-    private final DriverController driverController;
-
-    private final List<Driver> visibleDrivers = new ArrayList<>();
-
-    private JTable driverTable;
-    private DefaultTableModel driverModel;
-
-    private JTextField searchField;
-
-    private DefaultListModel<String> packageListModel;
-    private JList<String> packageList;
-
-    public ManagerDriversPanel(SmartShipMainFrame mainFrame,
-                               Manager manager,
-                               DriverController driverController) {
-        this.mainFrame = mainFrame;
-        this.manager = manager;
-        this.driverController = driverController;
-
+    public ManagerDriversPanel(SmartShipMainFrame frame, Manager manager) {
+        this.frame = frame;
+        this.controller = frame.getDriverController();
         setLayout(new BorderLayout());
-        setBackground(MAIN_BG);
 
-        add(buildHeader(), BorderLayout.NORTH);
-        add(buildContent(), BorderLayout.CENTER);
 
-        loadDriversIntoTable();
+        search.setColumns(22);
+        search.addActionListener(e -> load());
+        JButton go = UI.secondaryButton("Search");
+        go.addActionListener(e -> load());
+        table.getSelectionModel().addListSelectionListener(e -> { if (!e.getValueIsAdjusting()) showPackages(); });
+
+        JButton add = UI.primaryButton("Add driver");
+        JButton edit = UI.secondaryButton("Edit");
+        JButton reset = UI.secondaryButton("Reset password");
+        JButton remove = UI.dangerButton("Remove");
+        add.addActionListener(e -> addDriver());
+        edit.addActionListener(e -> editDriver());
+        reset.addActionListener(e -> resetPassword());
+        remove.addActionListener(e -> removeDriver());
+
+        JList<String> list = new JList<>(packages);
+        list.setFont(Theme.mono(13));
+        JPanel side = UI.card(new BorderLayout(0, 8));
+        side.setPreferredSize(new Dimension(300, 0));
+        side.add(packagesTitle, BorderLayout.NORTH);
+        side.add(new JScrollPane(list), BorderLayout.CENTER);
+
+        JPanel center = new JPanel(new BorderLayout(14, 0));
+        center.setOpaque(false);
+        center.add(UI.tableCard(table), BorderLayout.CENTER);
+        center.add(side, BorderLayout.EAST);
+
+        JPanel content = new JPanel(new BorderLayout(0, 8));
+        content.setOpaque(false);
+        content.add(UI.toolbar(new JComponent[]{search, go}), BorderLayout.NORTH);
+        content.add(center, BorderLayout.CENTER);
+        content.add(UI.rowRight(remove, reset, edit, add), BorderLayout.SOUTH);
+
+        add(UI.page(UI.header("Drivers & Vehicles", "New drivers log in with their licence # and the password driver123."), content));
+        load();
     }
 
-    // ----------------------------------------------------------------
-    // Header
-    // ----------------------------------------------------------------
-    private JComponent buildHeader() {
-        JPanel header = new JPanel(new BorderLayout());
-        header.setBackground(PRIMARY);
-        header.setBorder(new EmptyBorder(10, 18, 10, 18));
-
-        JLabel title = new JLabel("Vehicles & Drivers");
-        title.setForeground(Color.WHITE);
-        title.setFont(new Font("Segoe UI", Font.BOLD, 22));
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        buttons.setOpaque(false);
-
-        JButton backBtn = outlineHeaderButton("← Back");
-        backBtn.addActionListener(e ->
-                mainFrame.switchPanel(new ManagerDashboardPanel(mainFrame, manager)));
-
-        buttons.add(backBtn);
-
-        header.add(title, BorderLayout.WEST);
-        header.add(buttons, BorderLayout.EAST);
-
-        return header;
+    private void load() {
+        model.setRowCount(0);
+        rows.clear();
+        String q = search.getText().trim().toLowerCase();
+        for (Driver d : controller.getAllDrivers()) {
+            String hay = (d.getFullName() + " " + d.getLicenseNumber() + " " + d.getPhoneNumber()).toLowerCase();
+            if (!q.isEmpty() && !hay.contains(q)) continue;
+            rows.add(d);
+            model.addRow(new Object[]{d.getFullName(), d.getLicenseNumber(), d.getPhoneNumber(), d.getVehicleType(),
+                    d.getNumOfPackages() + " / " + d.getVehicleCapacity(), d.getDisplayStatus()});
+        }
+        showPackages();
     }
 
-    private JButton outlineHeaderButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        b.setForeground(PRIMARY);
-        b.setBackground(Color.WHITE);
-        b.setFocusPainted(false);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Color.WHITE),
-                new EmptyBorder(6, 14, 6, 14)
-        ));
-        return b;
+    private Driver selected() {
+        int i = UI.selectedModelRow(table);
+        return i < 0 ? null : rows.get(i);
     }
 
-    // ----------------------------------------------------------------
-    // Main content
-    // ----------------------------------------------------------------
-    private JComponent buildContent() {
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(MAIN_BG);
-        root.setBorder(new EmptyBorder(14, 18, 18, 18));
+    private void showPackages() {
+        packages.clear();
+        Driver d = selected();
+        if (d == null) {
+            packagesTitle.setText("Current packages");
+            packages.addElement("Select a driver.");
+            return;
+        }
+        packagesTitle.setText(d.getFname() + "'s packages (" + d.getNumOfPackages() + ")");
+        List<Shipment> active = frame.getShipmentController().getActiveForDriver(d.getLicenseNumber());
+        if (active.isEmpty()) packages.addElement("No packages right now.");
+        for (Shipment s : active) packages.addElement(s.getTrackingNumber() + "  " + s.getStatus());
+    }
 
-        // Top: search
-        JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        filters.setOpaque(false);
+    // ---------------- Driver form ----------------
 
-        filters.add(new JLabel("Search driver:"));
-        searchField = new JTextField(18);
-        filters.add(searchField);
+    /** Shows the add/edit form. Returns true once saved. */
+    private boolean showForm(Driver existing) {
+        boolean isNew = existing == null;
+        JTextField fname = UI.field("e.g. John");
+        JTextField lname = UI.field("e.g. Brown");
+        JTextField licence = UI.field("e.g. 1234AB");
+        JTextField phone = UI.field("876-555-1234");
+        JComboBox<String> vehicle = UI.combo(DriverController.VEHICLE_TYPES);
+        JSpinner capacity = new JSpinner(new SpinnerNumberModel(50, 1, 200, 1));
+        JComboBox<String> status = UI.combo(DriverController.STATUSES);
+        CustomerSignupPanel.limit(phone, "[\\d-]{0,12}");
 
-        JButton searchBtn = makePrimaryButton("Apply");
-        JButton clearBtn  = makeOutlineButton("Clear");
-
-        searchBtn.addActionListener(e -> loadDriversIntoTable());
-        clearBtn.addActionListener(e -> {
-            searchField.setText("");
-            loadDriversIntoTable();
-        });
-
-        filters.add(searchBtn);
-        filters.add(clearBtn);
-
-        root.add(filters, BorderLayout.NORTH);
-
-        // Center: split table + details
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-        split.setResizeWeight(0.65);
-        split.setBorder(null);
-
-        driverModel = new DefaultTableModel(
-                new String[] {
-                        "Name",
-                        "Licence #",
-                        "Phone",
-                        "Vehicle",
-                        "Capacity",
-                        "# Packages",
-                        "Status"
-                }, 0) {
-            @Override
-            public boolean isCellEditable(int row, int column) {
-                return false;
-            }
+        if (!isNew) {
+            fname.setText(existing.getFname());
+            lname.setText(existing.getLname());
+            licence.setText(existing.getLicenseNumber());
+            licence.setEditable(false);          // licence is the driver's ID
+            phone.setText(existing.getPhoneNumber());
+            vehicle.setSelectedItem(existing.getVehicleType());
+            capacity.setValue(Math.max(1, existing.getVehicleCapacity()));
+            status.setSelectedItem(existing.getStatus());
+        }
+        Runnable syncCapacity = () -> {
+            int def = Driver.defaultCapacity((String) vehicle.getSelectedItem());
+            capacity.setEnabled(def < 0);        // only "Other" is typed in by hand
+            if (def >= 0) capacity.setValue(def);
         };
+        vehicle.addActionListener(e -> syncCapacity.run());
+        syncCapacity.run();
+        if (!isNew && Driver.defaultCapacity(existing.getVehicleType()) < 0) capacity.setValue(Math.max(1, existing.getVehicleCapacity()));
 
-        driverTable = createStyledTable(driverModel);
-        JScrollPane tableScroll = new JScrollPane(driverTable);
-        tableScroll.setBorder(BorderFactory.createLineBorder(BORDER));
+        UI.Form f = new UI.Form().add("First name", fname).add("Last name", lname).add("Licence #", licence)
+                .add("Phone", phone).add("Vehicle", vehicle).add("Capacity (packages)", capacity).add("Status", status);
+        if (isNew) f.addWide(UI.muted("Starting password: driver123 (they must change it at first login)."));
 
-        driverTable.getSelectionModel().addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) {
-                updatePackageListForSelection();
-            }
-        });
-
-        JPanel details = new JPanel(new BorderLayout());
-        details.setBackground(CARD_BG);
-        details.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(BORDER),
-                new EmptyBorder(12, 12, 12, 12)
-        ));
-
-        JLabel detailTitle = new JLabel("Assigned Packages");
-        detailTitle.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        detailTitle.setForeground(PRIMARY);
-
-        details.add(detailTitle, BorderLayout.NORTH);
-
-        packageListModel = new DefaultListModel<>();
-        packageList = new JList<>(packageListModel);
-        packageList.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-
-        JScrollPane pkgScroll = new JScrollPane(packageList);
-        details.add(pkgScroll, BorderLayout.CENTER);
-
-        split.setLeftComponent(tableScroll);
-        split.setRightComponent(details);
-
-        root.add(split, BorderLayout.CENTER);
-
-        // Bottom: actions
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 10));
-        actions.setOpaque(false);
-
-        JButton addBtn    = makePrimaryButton("Add Driver");
-        JButton editBtn   = makePrimaryButton("Edit Driver");
-        JButton viewBtn   = makePrimaryButton("View Details");
-        JButton removeBtn = makeOutlineButton("Remove Driver");
-
-        addBtn.addActionListener(this::handleAddDriver);
-        editBtn.addActionListener(this::handleEditDriver);
-        viewBtn.addActionListener(this::handleViewDriverDetails);
-        removeBtn.addActionListener(this::handleRemoveDriver);
-
-        actions.add(addBtn);
-        actions.add(editBtn);
-        actions.add(viewBtn);
-        actions.add(removeBtn);
-
-        root.add(actions, BorderLayout.SOUTH);
-
-        return root;
+        while (UI.formDialog(this, isNew ? "Add driver" : "Edit driver", f.panel())) {
+            Driver d = new Driver(fname.getText().trim(), lname.getText().trim(), licence.getText().trim().toUpperCase(),
+                    phone.getText().trim(), (String) vehicle.getSelectedItem());
+            d.setVehicleCapacity((Integer) capacity.getValue());
+            d.setStatus((String) status.getSelectedItem());
+            String err = isNew ? controller.addDriver(d) : controller.updateDriver(d);
+            if (err == null) return true;
+            UI.warn(this, err);
+        }
+        return false;
     }
 
-    private JTable createStyledTable(DefaultTableModel model) {
-        JTable table = new JTable(model);
-        table.setRowHeight(26);
-        table.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        table.setGridColor(TABLE_GRID);
-        table.setShowVerticalLines(false);
-        table.setSelectionBackground(PRIMARY);
-        table.setSelectionForeground(Color.WHITE);
-
-        JTableHeader th = table.getTableHeader();
-        th.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        th.setBackground(CARD_BG);
-        th.setBorder(BorderFactory.createLineBorder(BORDER));
-        th.setReorderingAllowed(false);
-
-        return table;
+    private void addDriver() {
+        if (showForm(null)) load();
     }
 
-    private JButton makePrimaryButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        b.setForeground(Color.WHITE);
-        b.setBackground(new Color(10, 45, 50));
-        b.setFocusPainted(false);
-        b.setContentAreaFilled(false);
-        b.setOpaque(true);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setBorder(BorderFactory.createEmptyBorder(8, 20, 8, 20));
-        return b;
+    private void editDriver() {
+        Driver d = selected();
+        if (d == null) { UI.warn(this, "Select a driver first."); return; }
+        if (showForm(d)) load();
     }
 
-    private JButton makeOutlineButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        b.setForeground(PRIMARY);
-        b.setBackground(Color.WHITE);
-        b.setFocusPainted(false);
-        b.setContentAreaFilled(true);
-        b.setOpaque(true);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(PRIMARY, 1, true),
-                new EmptyBorder(6, 20, 6, 20)
-        ));
-        return b;
+    private void resetPassword() {
+        Driver d = selected();
+        if (d == null) { UI.warn(this, "Select a driver first."); return; }
+        if (!UI.confirm(this, "Reset " + d.getFullName() + "'s password to driver123?")) return;
+        String err = controller.resetPassword(d);
+        if (err != null) UI.warn(this, err);
+        else UI.info(this, "Password reset. " + d.getFname() + " will be asked to choose a new one at next login.");
     }
 
-    // ----------------------------------------------------------------
-    // Data loading
-    // ----------------------------------------------------------------
-    private void loadDriversIntoTable() {
-        driverModel.setRowCount(0);
-        visibleDrivers.clear();
-
-        String query = searchField.getText().trim().toLowerCase();
-
-        for (Driver d : driverController.getAllDrivers()) {
-            String fullName = safe(d.getFname()) + " " + safe(d.getLname());
-            String licence  = safe(d.getLicenseNumber());
-            String phone    = safe(d.getPhoneNumber());
-            String vehicle  = safe(d.getVehicleType());
-            int capacity    = d.getVehicleCapacity();
-            int packages    = d.getNumOfPackages();
-            String status   = safe(d.getStatus());
-
-            if (!query.isEmpty()) {
-                String combo = (fullName + " " + licence + " " + phone).toLowerCase();
-                if (!combo.contains(query)) continue;
-            }
-
-            visibleDrivers.add(d);
-            driverModel.addRow(new Object[] {
-                    fullName.trim(),
-                    licence,
-                    phone,
-                    vehicle,
-                    capacity,
-                    packages,
-                    status
-            });
-        }
-
-        if (driverTable.getRowCount() == 0) {
-            packageListModel.clear();
-        }
-    }
-
-    private void updatePackageListForSelection() {
-        int row = driverTable.getSelectedRow();
-        packageListModel.clear();
-        if (row < 0 || row >= visibleDrivers.size()) return;
-
-        Driver d = visibleDrivers.get(row);
-        for (String t : d.getAssignedPackageTrackingNumbers()) {
-            packageListModel.addElement(t);
-        }
-    }
-
-    // ----------------------------------------------------------------
-    // Actions
-    // ----------------------------------------------------------------
-    private void handleAddDriver(ActionEvent e) {
-        DriverForm form = new DriverForm(null);
-        int result = JOptionPane.showConfirmDialog(
-                this,
-                form.getPanel(),
-                "Add Driver",
-                JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.PLAIN_MESSAGE
-        );
-        if (result != JOptionPane.OK_OPTION) return;
-
-        Driver d = form.buildDriver();
-        if (d == null) return;
-
-        driverController.addDriver(d);
-        loadDriversIntoTable();
-    }
-
-    private void handleEditDriver(ActionEvent e) {
-        int row = driverTable.getSelectedRow();
-        if (row == -1) {
-            JOptionPane.showMessageDialog(this,
-                    "Please select a driver first.",
-                    "No Selection", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        Driver original = visibleDrivers.get(row);
-        DriverForm form = new DriverForm(original);
-
-        int result = JOptionPane.showConfirmDialog(
-                this,
-                form.getPanel(),
-                "Edit Driver",
-                JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.PLAIN_MESSAGE
-        );
-        if (result != JOptionPane.OK_OPTION) return;
-
-        Driver updated = form.buildDriver();
-        if (updated == null) return;
-
-        // keep assigned packages
-        for (String t : original.getAssignedPackageTrackingNumbers()) {
-            updated.addAssignedPackage(t);
-        }
-
-        driverController.updateDriver(updated);
-        loadDriversIntoTable();
-    }
-
-    private void handleViewDriverDetails(ActionEvent e) {
-        int row = driverTable.getSelectedRow();
-        if (row == -1) {
-            JOptionPane.showMessageDialog(this,
-                    "Please select a driver first.",
-                    "No Selection",
-                    JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        Driver d = visibleDrivers.get(row);
-
-        String fullName = (safe(d.getFname()) + " " + safe(d.getLname())).trim();
-        StringBuilder sb = new StringBuilder();
-        sb.append("Name: ").append(fullName).append("\n");
-        sb.append("Username: ").append(safe(d.getUsername())).append("\n");
-        sb.append("Licence #: ").append(safe(d.getLicenseNumber())).append("\n");
-        sb.append("Phone: ").append(safe(d.getPhoneNumber())).append("\n");
-        sb.append("Vehicle Type: ").append(safe(d.getVehicleType())).append("\n");
-        sb.append("Capacity: ").append(d.getVehicleCapacity()).append(" packages\n");
-        sb.append("Currently Assigned Packages: ").append(d.getNumOfPackages()).append("\n");
-        sb.append("Status: ").append(safe(d.getStatus())).append("\n");
-
-        if (!d.getAssignedPackageTrackingNumbers().isEmpty()) {
-            sb.append("\nTracking Numbers:\n");
-            for (String t : d.getAssignedPackageTrackingNumbers()) {
-                sb.append(" • ").append(t).append("\n");
-            }
-        }
-
-        JOptionPane.showMessageDialog(this,
-                sb.toString(),
-                "Driver Details",
-                JOptionPane.INFORMATION_MESSAGE);
-    }
-
-    private void handleRemoveDriver(ActionEvent e) {
-        int row = driverTable.getSelectedRow();
-        if (row == -1) {
-            JOptionPane.showMessageDialog(this,
-                    "Please select a driver to remove.",
-                    "No Selection", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        int confirm = JOptionPane.showConfirmDialog(
-                this,
-                "Remove this driver from the system?",
-                "Confirm Remove",
-                JOptionPane.YES_NO_OPTION
-        );
-        if (confirm != JOptionPane.YES_OPTION) return;
-
-        Driver d = visibleDrivers.get(row);
-        driverController.removeDriver(d.getLicenseNumber());
-        loadDriversIntoTable();
-    }
-
-    // ----------------------------------------------------------------
-    // Driver form with validation + capacity
-    // ----------------------------------------------------------------
-    private static class DriverForm {
-        private final JPanel panel;
-        private final JTextField fnameField;
-        private final JTextField lnameField;
-        private final JTextField licenceField;
-        private final JTextField phoneField;
-        private final JComboBox<String> vehicleTypeBox;
-        private final JTextField capacityField;   // NEW
-
-        DriverForm(Driver existing) {
-            panel = new JPanel(new GridLayout(0, 2, 6, 6));
-
-            fnameField   = new JTextField(existing != null ? existing.getFname() : "");
-            lnameField   = new JTextField(existing != null ? existing.getLname() : "");
-            licenceField = new JTextField(existing != null ? existing.getLicenseNumber() : "");
-            phoneField   = new JTextField(existing != null ? existing.getPhoneNumber() : "");
-
-            vehicleTypeBox = new JComboBox<>(new String[] {
-                    "Truck",
-                    "Van",
-                    "Bike",
-                    "Car",
-                    "Other"
-            });
-
-            if (existing != null && existing.getVehicleType() != null) {
-                vehicleTypeBox.setSelectedItem(existing.getVehicleType());
-            }
-
-            capacityField = new JTextField();
-            if (existing != null) {
-                capacityField.setText(String.valueOf(existing.getVehicleCapacity()));
-            }
-
-            vehicleTypeBox.addActionListener(e -> updateCapacityField(existing == null));
-
-            panel.add(new JLabel("First Name:"));
-            panel.add(fnameField);
-            panel.add(new JLabel("Last Name:"));
-            panel.add(lnameField);
-            panel.add(new JLabel("Licence #:"));
-            panel.add(licenceField);
-            panel.add(new JLabel("Phone:"));
-            panel.add(phoneField);
-            panel.add(new JLabel("Vehicle Type:"));
-            panel.add(vehicleTypeBox);
-            panel.add(new JLabel("Capacity:"));
-            panel.add(capacityField);
-
-            // For new driver, auto-fill now; for existing, just lock/unlock based on type
-            updateCapacityField(existing == null);
-        }
-
-        /**
-         * @param overwriteValue if true, we overwrite capacity text with defaults
-         *                       (used for Add). For Edit, we only adjust editable state.
-         */
-        private void updateCapacityField(boolean overwriteValue) {
-            String type = (String) vehicleTypeBox.getSelectedItem();
-            if (type == null) return;
-
-            switch (type.toLowerCase()) {
-                case "truck" -> setCapacityField(50, false, overwriteValue);
-                case "van"   -> setCapacityField(30, false, overwriteValue);
-                case "car"   -> setCapacityField(20, false, overwriteValue);
-                case "bike"  -> setCapacityField(10, false, overwriteValue);
-                default      -> setCapacityField(0, true, overwriteValue); // Other
-            }
-        }
-
-        private void setCapacityField(int value, boolean editable, boolean overwriteValue) {
-            if (overwriteValue) {
-                capacityField.setText(String.valueOf(value));
-            }
-            capacityField.setEditable(editable);
-        }
-
-        JPanel getPanel() {
-            return panel;
-        }
-
-        Driver buildDriver() {
-            String fn    = fnameField.getText().trim();
-            String ln    = lnameField.getText().trim();
-            String lic   = licenceField.getText().trim().toUpperCase();
-            String phone = phoneField.getText().trim();
-
-            String vehicleType = (String) vehicleTypeBox.getSelectedItem();
-
-            // ----- Required fields -----
-            if (fn.isEmpty() || ln.isEmpty() || lic.isEmpty() || phone.isEmpty()) {
-                JOptionPane.showMessageDialog(panel,
-                        "First name, last name, licence # and phone are required.",
-                        "Validation Error", JOptionPane.WARNING_MESSAGE);
-                return null;
-            }
-
-            // ----- Name validation -----
-            if (!fn.matches("[A-Z][a-zA-Z]*")) {
-                JOptionPane.showMessageDialog(panel,
-                        "First name must begin with a capital letter and contain letters only.",
-                        "Validation Error", JOptionPane.WARNING_MESSAGE);
-                return null;
-            }
-            if (!ln.matches("[A-Z][a-zA-Z]*")) {
-                JOptionPane.showMessageDialog(panel,
-                        "Last name must begin with a capital letter and contain letters only.",
-                        "Validation Error", JOptionPane.WARNING_MESSAGE);
-                return null;
-            }
-
-            // ----- Licence: 4 digits + 2 capital letters -----
-            if (!lic.matches("\\d{4}[A-Z]{2}")) {
-                JOptionPane.showMessageDialog(panel,
-                        "Licence # must be 4 digits followed by 2 capital letters (e.g. 1234AB).",
-                        "Validation Error", JOptionPane.WARNING_MESSAGE);
-                return null;
-            }
-
-            // ----- Phone: 000-000-0000 OR 0000000000 -----
-            String phoneRaw = phone.replaceAll("\\s+", "");
-            if (!phoneRaw.matches("(\\d{3}-\\d{3}-\\d{4})|(\\d{10})")) {
-                JOptionPane.showMessageDialog(panel,
-                        "Phone number must be either 000-000-0000 or 10 digits with no dashes.",
-                        "Validation Error", JOptionPane.WARNING_MESSAGE);
-                return null;
-            }
-
-            if (phoneRaw.matches("\\d{10}")) {
-                phoneRaw = phoneRaw.substring(0, 3) + "-" +
-                           phoneRaw.substring(3, 6) + "-" +
-                           phoneRaw.substring(6);
-            }
-
-            // ----- Capacity -----
-            int capacity;
-            try {
-                capacity = Integer.parseInt(capacityField.getText().trim());
-                if (capacity < 0) throw new NumberFormatException();
-            } catch (Exception ex) {
-                JOptionPane.showMessageDialog(panel,
-                        "Capacity must be a valid non-negative number.",
-                        "Validation Error", JOptionPane.WARNING_MESSAGE);
-                return null;
-            }
-
-            String username = lic;
-            String password = "driver123";
-
-            Driver d = new Driver(
-                    username,
-                    password,
-                    fn,
-                    ln,
-                    lic,
-                    phoneRaw,
-                    vehicleType
-            );
-
-            // For “Other”, override capacity with manual value
-            if ("Other".equalsIgnoreCase(vehicleType)) {
-                // requires setVehicleCapacity(int) in Driver
-                d.setVehicleCapacity(capacity);
-            }
-
-            return d;
-        }
-    }
-
-    private String safe(String s) {
-        return (s == null) ? "" : s;
+    private void removeDriver() {
+        Driver d = selected();
+        if (d == null) { UI.warn(this, "Select a driver first."); return; }
+        if (!UI.confirm(this, "Remove " + d.getFullName() + "?\nPackages waiting for pickup will go back to the dispatch list.")) return;
+        String err = controller.removeDriver(d);
+        if (err != null) UI.warn(this, err);
+        load();
     }
 }

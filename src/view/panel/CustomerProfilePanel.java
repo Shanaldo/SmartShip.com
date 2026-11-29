@@ -1,771 +1,319 @@
 package view.panel;
 
+import controller.CustomerController;
+import model.AuthorizedPickup;
+import model.Customer;
+import util.Format;
+import view.SmartShipMainFrame;
+import view.util.ChangePasswordDialog;
+import view.util.Icons;
+import view.util.Theme;
+import view.util.UI;
+
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
+import javax.swing.table.DefaultTableModel;
 import java.awt.*;
-import java.awt.event.ActionEvent;
+import java.util.ArrayList;
 import java.util.List;
 
-import controller.CustomerController;
-import model.Customer;
-import view.SmartShipMainFrame;
-
+/**
+ * CustomerProfilePanel  ("Account settings")
+ * --------------------
+ * Left: a summary card (avatar, account number, status, contact details).
+ * Right: tabs for Personal info, Address, Security and Authorized pickup.
+ *
+ * On a customer's first login (no address yet) only the Address tab can be
+ * used, and the rest of the app unlocks once it is saved.
+ */
 public class CustomerProfilePanel extends JPanel {
 
-    public enum Tab {
-        PERSONAL, ADDRESS, SECURITY, PICKUP
-    }
+    public enum Tab { PERSONAL, ADDRESS, SECURITY, PICKUP }
 
-    private final SmartShipMainFrame mainFrame;
-    private final CustomerController customerController;
+    private static final String[] RELATIONSHIPS = {"Spouse / Partner", "Parent", "Child", "Sibling", "Relative", "Friend", "Co-worker", "Other"};
+
+    private final SmartShipMainFrame frame;
+    private final CustomerController controller;
     private final Customer customer;
+    private boolean forceAddress;
 
-    // We are forcing the user to fill address on first login
-    private boolean forceAddress = false;
-    private Tab startTab = Tab.PERSONAL;
-
-    // References
-    private JTabbedPane tabbedPane;
-    private JButton backButton;
-
-    // Colors
-    private static final Color PRIMARY      = new Color(10, 45, 50);
-    private static final Color MAIN_BG      = new Color(245, 248, 250);
-    private static final Color CARD_BG      = Color.WHITE;
-    private static final Color FIELD_BORDER = new Color(200, 205, 210);
-
-    private static final Color PRIMARY_BTN_BG     = new Color(46, 158, 91);
-    private static final Color PRIMARY_BTN_FG     = Color.WHITE;
-    private static final Color SECONDARY_BTN_BG   = new Color(230, 230, 230);
-    private static final Color SECONDARY_BTN_FG   = new Color(80, 80, 80);
-
-    // Pickup locations (dropdown)
-    private static final String[] PICKUP_LOCATIONS = {
-            "May Pen",
-            "Kingston",
-            "Spanish Town",
-            "Mandeville",
-            "Montego Bay",
-            "Negril",
-            "Ocho Rios",
-            "Portmore",
-            "Savanna-la-Mar",
-            "Falmouth",
-            "St. Ann's Bay",
-            "Port Antonio"
+    private final JTabbedPane tabs = UI.tabs();
+    private final JPanel summaryHolder = new JPanel(new BorderLayout()) {
+        @Override public Dimension getPreferredSize() {   // fixed width, natural height
+            return new Dimension(340, super.getPreferredSize().height);
+        }
     };
 
-    // Personal tab fields
-    private JTextField firstNameField;
-    private JTextField lastNameField;
-    private JTextField phoneField;
-    private JTextField emailField;
-    private JTextField trnField;
-    private JComboBox<String> pickupCombo;
+    // personal
+    private final JTextField firstName = UI.field(null), lastName = UI.field(null);
+    private final JTextField phone = UI.field("876-555-1234"), email = UI.field(null), trn = UI.field(null);
+    private final JComboBox<String> pickup = UI.combo(CustomerController.PICKUP_LOCATIONS, "Choose a pickup branch");
+    // address
+    private final JTextField addr1 = UI.field("Street and number"), addr2 = UI.field("Apartment, district (optional)");
+    private final JTextField city = UI.field("e.g. Kingston"), state = UI.field("Only outside Jamaica");
+    private final JTextField postal = UI.field("Optional"), country = UI.field("Jamaica");
+    // pickup people
+    private final DefaultTableModel pickupModel = UI.model("Name", "Phone", "Relationship");
+    private final JTable pickupTable = UI.table(pickupModel, "users|Nobody added yet|Add someone who may collect packages for you.");
+    private final List<AuthorizedPickup> pickupRows = new ArrayList<>();
 
-    private JButton personalEnableBtn;
-    private JButton personalSaveBtn;
-
-    // Address tab fields (encoded into single Customer.address string)
-    private JTextField addr1Field;
-    private JTextField addr2Field;
-    private JTextField cityField;
-    private JTextField stateField;
-    private JTextField zipField;
-    private JTextField countryField;
-
-    private JButton addressEnableBtn;
-    private JButton addressSaveBtn;
-
-    // Security tab fields
-    private JPasswordField currentPwdField;
-    private JPasswordField newPwdField;
-    private JPasswordField confirmPwdField;
-
-    private JButton securityEnableBtn;
-    private JButton securitySaveBtn;
-
-    // --------------------------------------------------------------------
-    // Constructors
-    // --------------------------------------------------------------------
-    public CustomerProfilePanel(SmartShipMainFrame mainFrame,
-                                Customer customer,
-                                CustomerController customerController) {
-        this(mainFrame, customer, customerController, Tab.PERSONAL, false);
+    public CustomerProfilePanel(SmartShipMainFrame frame, Customer customer) {
+        this(frame, customer, Tab.PERSONAL, false);
     }
 
-    // used from LoginPanel when we want to force the Address tab
-    public CustomerProfilePanel(SmartShipMainFrame mainFrame,
-                                Customer customer,
-                                CustomerController customerController,
-                                Tab startTab,
-                                boolean forceAddress) {
-        this.mainFrame = mainFrame;
+    public CustomerProfilePanel(SmartShipMainFrame frame, Customer customer, Tab start, boolean forceAddress) {
+        this.frame = frame;
+        this.controller = frame.getCustomerController();
         this.customer = customer;
-        this.customerController = customerController;
-        this.startTab = startTab;
         this.forceAddress = forceAddress;
-
         setLayout(new BorderLayout());
-        setBackground(MAIN_BG);
 
-        add(buildHeader(), BorderLayout.NORTH);
-        add(buildTabs(), BorderLayout.CENTER);
+        tabs.addTab("Personal info", Icons.get("user", 18, Theme.PRIMARY_DARK), buildPersonal());
+        tabs.addTab("Address", Icons.get("pin", 18, Theme.PRIMARY_DARK), buildAddress());
+        tabs.addTab("Security", Icons.get("shield", 18, Theme.PRIMARY_DARK), buildSecurity());
+        tabs.addTab("Authorized pickup", Icons.get("users", 18, Theme.PRIMARY_DARK), buildPickup());
+        tabs.setSelectedIndex(start.ordinal());
+        if (forceAddress) {
+            tabs.setSelectedIndex(Tab.ADDRESS.ordinal());
+            for (int i = 0; i < tabs.getTabCount(); i++) tabs.setEnabledAt(i, i == Tab.ADDRESS.ordinal());
+        }
 
-        populateFromModel();
+        JPanel right = UI.card(new BorderLayout());
+        right.setBorder(new EmptyBorder(8, 18, 18, 18));
+        right.add(tabs);
+
+        summaryHolder.setOpaque(false);
+
+        JPanel content = new JPanel(new BorderLayout(22, 0));
+        content.setOpaque(false);
+        content.add(summaryHolder, BorderLayout.WEST);
+        content.add(right, BorderLayout.CENTER);
+
+        String subtitle = forceAddress ? "Add your address to finish setting up your account."
+                                       : "Manage your account information and settings.";
+        // the whole page scrolls, so the summary card and the longer tabs are never cut off
+        add(UI.scrollingPage(UI.header("My Profile", subtitle), content), BorderLayout.CENTER);
+        fill();
     }
 
-    // --------------------------------------------------------------------
-    // Header
-    // --------------------------------------------------------------------
-    private JComponent buildHeader() {
-        JPanel header = new JPanel(new BorderLayout());
-        header.setBackground(PRIMARY);
-        header.setBorder(new EmptyBorder(10, 20, 10, 20));
+    // ---------------- Left summary card ----------------
+    private JComponent buildSummary() {
+        JPanel card = UI.card(new BorderLayout(0, 18));
+        card.setBorder(new EmptyBorder(26, 22, 22, 22));
 
-        JLabel title = new JLabel("My Profile");
-        title.setForeground(Color.WHITE);
-        title.setFont(new Font("Segoe UI", Font.BOLD, 22));
+        JPanel top = new JPanel();
+        top.setOpaque(false);
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+        JComponent av = UI.avatar(customer.getUsername(), 86);
+        av.setMaximumSize(new Dimension(86, 86));
+        JLabel name = new JLabel(customer.getUsername());
+        name.setFont(Theme.bold(19));
+        name.setForeground(Theme.TEXT);
+        UI.RoundedPanel acct = new UI.RoundedPanel(10, Theme.PRIMARY_LIGHT, null);
+        acct.setLayout(new FlowLayout(FlowLayout.CENTER, 6, 4));
+        JLabel acctText = new JLabel(customer.getAccountNumber(), Icons.get("id", 16, Theme.PRIMARY_DARK), SwingConstants.LEFT);
+        acctText.setFont(Theme.bold(13));
+        acctText.setForeground(Theme.PRIMARY_DARK);
+        acct.add(acctText);
+        acct.setMaximumSize(acct.getPreferredSize());
+        for (JComponent c : new JComponent[]{av, name, acct}) {
+            c.setAlignmentX(CENTER_ALIGNMENT);
+            top.add(c);
+            top.add(Box.createVerticalStrut(10));
+        }
 
-        backButton = new JButton("← Back");
-        backButton.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        backButton.setForeground(PRIMARY);
-        backButton.setBackground(Color.WHITE);
-        backButton.setFocusPainted(false);
-        backButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        backButton.setBorder(new EmptyBorder(6, 14, 6, 14));
+        JPanel details = new JPanel(new GridLayout(0, 1, 0, 10));
+        details.setOpaque(false);
+        JLabel dt = UI.title("Account details");
+        dt.setFont(Theme.bold(15));
+        details.add(dt);
+        details.add(detailItem("checkCircle", "Status", customer.getStatus()));
+        details.add(detailItem("id", "TRN", customer.getTrn()));
+        details.add(detailItem("mail", "Email", customer.getEmail()));
+        details.add(detailItem("phone", "Phone", customer.getPhone()));
+        details.add(detailItem("pin", "Pickup branch", customer.getPickupLocation() == null || customer.getPickupLocation().isBlank()
+                ? "Not chosen yet" : customer.getPickupLocation()));
 
-        if (forceAddress) {
-            // first-login address mode → can't go back yet until address is filled
-            backButton.setEnabled(false);
+        card.add(top, BorderLayout.NORTH);
+        card.add(details, BorderLayout.CENTER);
+        JPanel wrap = new JPanel(new BorderLayout());
+        wrap.setOpaque(false);
+        wrap.add(card, BorderLayout.NORTH);
+        return wrap;
+    }
+
+    private static JComponent detailItem(String icon, String label, String value) {
+        UI.RoundedPanel p = new UI.RoundedPanel(12, Theme.CARD, Theme.BORDER);
+        p.setLayout(new BorderLayout(12, 0));
+        p.setBorder(new EmptyBorder(10, 14, 10, 14));
+        boolean ok = "Status".equals(label) && isActiveStatus(value);
+        p.add(new JLabel(Icons.get(icon, 18, ok ? Theme.SUCCESS : Theme.PRIMARY_DARK)), BorderLayout.WEST);
+        JPanel text = new JPanel(new GridLayout(2, 1));
+        text.setOpaque(false);
+        text.add(UI.muted(label));
+        JLabel v = new JLabel(value);
+        v.setFont(Theme.regular(14));
+        v.setForeground("Status".equals(label) ? Theme.statusColor(value) : Theme.TEXT);
+        text.add(v);
+        p.add(text, BorderLayout.CENTER);
+        return p;
+    }
+
+    private static boolean isActiveStatus(String status) { return "Active".equalsIgnoreCase(status); }
+
+    private void fill() {
+        String name = customer.getUsername();
+        int sp = name.indexOf(' ');
+        firstName.setText(sp > 0 ? name.substring(0, sp) : name);
+        lastName.setText(sp > 0 ? name.substring(sp + 1) : "");
+        phone.setText(customer.getPhone());
+        email.setText(customer.getEmail());
+        trn.setText(customer.getTrn());
+        if (customer.getPickupLocation() != null && !customer.getPickupLocation().isBlank()) {
+            pickup.setSelectedItem(customer.getPickupLocation());
         } else {
-            backButton.addActionListener(e ->
-                    mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
+            pickup.setSelectedIndex(-1);
         }
+        String[] a = customer.getAddressLines();
+        addr1.setText(a[0]); addr2.setText(a[1]); city.setText(a[2]);
+        state.setText(a[3]); postal.setText(a[4]);
+        country.setText(a[5].isEmpty() ? "Jamaica" : a[5]);
 
-        header.add(title, BorderLayout.WEST);
-        header.add(backButton, BorderLayout.EAST);
-        return header;
+        summaryHolder.removeAll();
+        summaryHolder.add(buildSummary());
+        summaryHolder.revalidate();
+        summaryHolder.repaint();
     }
 
-    // --------------------------------------------------------------------
-    // Tabs
-    // --------------------------------------------------------------------
-    private JComponent buildTabs() {
-        tabbedPane = new JTabbedPane();
-        tabbedPane.setFont(new Font("Segoe UI", Font.BOLD, 13));
+    private static JPanel tabBody(JComponent... sections) {
+        JPanel col = new JPanel();
+        col.setOpaque(false);
+        col.setLayout(new BoxLayout(col, BoxLayout.Y_AXIS));
+        col.setBorder(new EmptyBorder(18, 0, 0, 0));
+        for (JComponent s : sections) {
+            s.setAlignmentX(LEFT_ALIGNMENT);
+            col.add(s);
+            col.add(Box.createVerticalStrut(16));
+        }
+        JPanel wrap = new JPanel(new BorderLayout());
+        wrap.setOpaque(false);
+        wrap.add(col, BorderLayout.NORTH);
+        return wrap;   // no inner scrollbar: the whole page scrolls instead
+    }
 
-        tabbedPane.addTab("Personal Info", buildPersonalTab());
-        tabbedPane.addTab("Address",       buildAddressTab());
-        tabbedPane.addTab("Security",      buildSecurityTab());
-        tabbedPane.addTab("Authorized Pickup", buildPickupTab());
+    // ---------------- Personal ----------------
+    private JComponent buildPersonal() {
+        trn.setEditable(false);
+        trn.setBackground(Theme.FIELD_FILL);
+        CustomerSignupPanel.limit(phone, "[\\d-]{0,12}");
 
-        if (forceAddress) {
-            // Force them to the Address tab and disable others
-            tabbedPane.setSelectedIndex(1);        // Address
-            tabbedPane.setEnabledAt(0, false);     // Personal
-            tabbedPane.setEnabledAt(2, false);     // Security
-            tabbedPane.setEnabledAt(3, false);     // Pickup
-        } else {
-            // Normal behavior → start on whichever tab they moved to next
-            switch (startTab) {
-                case ADDRESS  -> tabbedPane.setSelectedIndex(1);
-                case SECURITY -> tabbedPane.setSelectedIndex(2);
-                case PICKUP   -> tabbedPane.setSelectedIndex(3);
-                default       -> tabbedPane.setSelectedIndex(0);
+        JComponent personal = UI.sectionCard("user", "Personal information",
+                UI.grid2(UI.stacked("First name", firstName), UI.stacked("Last name", lastName)));
+        JComponent contact = UI.sectionCard("phone", "Contact information",
+                UI.grid2(UI.stacked("Phone number", phone), UI.stacked("Email address", email),
+                        UI.stacked("TRN (cannot be changed)", trn), new JLabel()));
+        JPanel pickupBody = new JPanel(new BorderLayout(0, 12));
+        pickupBody.setOpaque(false);
+        pickupBody.add(UI.banner("Select your preferred branch for package pickup."), BorderLayout.NORTH);
+        pickupBody.add(UI.stacked("Primary pickup location", pickup), BorderLayout.CENTER);
+        JComponent branch = UI.sectionCard("pin", "Pickup location", pickupBody);
+
+        JButton save = UI.primaryButton("Update profile", "checkCircle");
+        JButton reset = UI.secondaryButton("Undo changes");
+        save.addActionListener(e -> {
+            String err = controller.updateProfile(customer, firstName.getText().trim() + " " + lastName.getText().trim(),
+                    phone.getText(), email.getText(), (String) pickup.getSelectedItem());
+            if (err != null) UI.warn(this, err);
+            else { UI.info(this, "Your profile has been updated."); fill(); }
+        });
+        reset.addActionListener(e -> fill());
+        return tabBody(personal, contact, branch, UI.rowRight(reset, save));
+    }
+
+    // ---------------- Address ----------------
+    private JComponent buildAddress() {
+        JComponent addr = UI.sectionCard("pin", "Home address",
+                UI.grid2(UI.stacked("Address line 1 *", addr1), UI.stacked("Address line 2", addr2),
+                        UI.stacked("Parish / city *", city), UI.stacked("State / province", state),
+                        UI.stacked("Postal code", postal), UI.stacked("Country *", country)));
+        JButton save = UI.primaryButton("Save address", "checkCircle");
+        save.addActionListener(e -> {
+            String err = controller.updateAddress(customer, addr1.getText(), addr2.getText(), city.getText(),
+                    state.getText(), postal.getText(), country.getText());
+            if (err != null) { UI.warn(this, err); return; }
+            UI.info(this, "Your address has been saved.");
+            if (forceAddress) {
+                forceAddress = false;
+                frame.goHome(customer);
+            } else {
+                fill();
             }
-        }
-
-        return tabbedPane;
+        });
+        return tabBody(UI.banner("This address is used as the pickup address on your shipments."), addr, UI.rowRight(save));
     }
 
-    // ------------------ Personal Info Tab ------------------
-    private JComponent buildPersonalTab() {
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(MAIN_BG);
-        root.setBorder(new EmptyBorder(18, 24, 24, 24));
-
-        JLabel heading = new JLabel("Personal Information");
-        heading.setFont(new Font("Segoe UI", Font.BOLD, 20));
-        heading.setForeground(PRIMARY);
-
-        JLabel sub = new JLabel("Update your personal details and contact information");
-        sub.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        sub.setForeground(new Color(90, 100, 110));
-
-        JPanel top = new JPanel(new BorderLayout());
-        top.setOpaque(false);
-        top.add(heading, BorderLayout.NORTH);
-        top.add(sub, BorderLayout.SOUTH);
-
-        root.add(top, BorderLayout.NORTH);
-
-        JPanel card = buildFormCard();
-        GridBagConstraints gbc = baseGbc();
-        firstNameField = addLabeledField(card, "First Name*", gbc, 0, 0);
-        lastNameField  = addLabeledField(card, "Last Name*",  gbc, 1, 0);
-
-        phoneField     = addLabeledField(card, "Phone Number*",   gbc, 0, 1);
-        emailField     = addLabeledField(card, "Email Address*",   gbc, 1, 1);
-
-        trnField       = addLabeledField(card, "TRN", gbc, 0, 2);
-        trnField.setEditable(false);
-
-        // Pickup dropdown
-        pickupCombo    = addLabeledCombo(card, "Pickup Location (Store)", gbc, 0, 3);
-        pickupCombo.setEnabled(false);
-
-        root.add(card, BorderLayout.CENTER);
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 10));
-        buttons.setOpaque(false);
-
-        personalEnableBtn = makePrimaryButton("Enable Edit");
-        personalSaveBtn   = makeSecondaryButton("Update Profile");
-        personalSaveBtn.setEnabled(false);
-
-        personalEnableBtn.addActionListener(this::enablePersonalEdit);
-        personalSaveBtn.addActionListener(this::savePersonalInfo);
-
-        buttons.add(personalEnableBtn);
-        buttons.add(personalSaveBtn);
-
-        root.add(buttons, BorderLayout.SOUTH);
-
-        setPersonalEditable(false);
-        return root;
+    // ---------------- Security ----------------
+    private JComponent buildSecurity() {
+        JButton change = UI.primaryButton("Change password", "key");
+        change.addActionListener(e -> ChangePasswordDialog.show(this, false,
+                (cur, nw) -> controller.changePassword(customer, cur, nw)));
+        JLabel info = UI.label("<html>Your password is stored securely as a salted hash – not even SmartShip staff can read it.<br><br>"
+                + "If you forget it, a clerk at any branch can give you a temporary password after checking your ID.</html>");
+        JPanel body = new JPanel(new BorderLayout(0, 16));
+        body.setOpaque(false);
+        body.add(info, BorderLayout.CENTER);
+        body.add(UI.row(change), BorderLayout.SOUTH);
+        return tabBody(UI.sectionCard("shield", "Password", body));
     }
 
-    // ------------------ Address Tab ------------------
-    private JComponent buildAddressTab() {
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(MAIN_BG);
-        root.setBorder(new EmptyBorder(18, 24, 24, 24));
-
-        JLabel heading = new JLabel("Address Management");
-        heading.setFont(new Font("Segoe UI", Font.BOLD, 20));
-        heading.setForeground(PRIMARY);
-
-        JLabel sub = new JLabel("Manage your delivery and billing addresses");
-        sub.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        sub.setForeground(new Color(90, 100, 110));
-
-        JPanel top = new JPanel(new BorderLayout());
-        top.setOpaque(false);
-        top.add(heading, BorderLayout.NORTH);
-        top.add(sub, BorderLayout.SOUTH);
-
-        root.add(top, BorderLayout.NORTH);
-
-        JPanel card = buildFormCard();
-        GridBagConstraints gbc = baseGbc();
-
-        addr1Field   = addLabeledField(card, "Address Line 1*",  gbc, 0, 0);
-        addr2Field   = addLabeledField(card, "Address Line 2",   gbc, 1, 0);
-        cityField    = addLabeledField(card, "Parish/City*",     gbc, 0, 1);
-        stateField   = addLabeledField(card, "State (if applicable)", gbc, 1, 1);
-        zipField     = addLabeledField(card, "ZIP / Postal Code", gbc, 0, 2);
-        countryField = addLabeledField(card, "Country*",         gbc, 1, 2);
-
-        root.add(card, BorderLayout.CENTER);
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 10));
-        buttons.setOpaque(false);
-
-        addressEnableBtn = makePrimaryButton("Enable Edit");
-        addressSaveBtn   = makeSecondaryButton("Update Address");
-        addressSaveBtn.setEnabled(false);
-
-        addressEnableBtn.addActionListener(this::enableAddressEdit);
-        addressSaveBtn.addActionListener(this::saveAddressInfo);
-
-        buttons.add(addressEnableBtn);
-        buttons.add(addressSaveBtn);
-
-        root.add(buttons, BorderLayout.SOUTH);
-
-        setAddressEditable(false);
-        return root;
+    // ---------------- Authorized pickup ----------------
+    private JComponent buildPickup() {
+        JButton add = UI.primaryButton("Add person", "plus");
+        JButton remove = UI.secondaryButton("Remove selected");
+        add.addActionListener(e -> addPickupPerson());
+        remove.addActionListener(e -> removePickupPerson());
+        JScrollPane sp = new JScrollPane(pickupTable);
+        sp.setBorder(BorderFactory.createLineBorder(Theme.BORDER));
+        sp.setPreferredSize(new Dimension(10, 260));
+        loadPickups();
+        JPanel body = new JPanel(new BorderLayout(0, 12));
+        body.setOpaque(false);
+        body.add(UI.banner("The recipient named on a package can always receive or collect it with photo ID – they don't need an account. "
+                + "Add people here (up to 5) who may also collect <b>any</b> of your packages."), BorderLayout.NORTH);
+        body.add(sp, BorderLayout.CENTER);
+        body.add(UI.rowRight(remove, add), BorderLayout.SOUTH);
+        return tabBody(UI.sectionCard("users", "Authorized pickup", body));
     }
 
-    // ------------------ Security Tab ------------------
-    private JComponent buildSecurityTab() {
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(MAIN_BG);
-        root.setBorder(new EmptyBorder(18, 24, 24, 24));
-
-        JLabel heading = new JLabel("Security Settings");
-        heading.setFont(new Font("Segoe UI", Font.BOLD, 20));
-        heading.setForeground(PRIMARY);
-
-        JLabel sub = new JLabel("Update your password and security preferences");
-        sub.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        sub.setForeground(new Color(90, 100, 110));
-
-        JPanel top = new JPanel(new BorderLayout());
-        top.setOpaque(false);
-        top.add(heading, BorderLayout.NORTH);
-        top.add(sub, BorderLayout.SOUTH);
-
-        root.add(top, BorderLayout.NORTH);
-
-        JPanel card = buildFormCard();
-        GridBagConstraints gbc = baseGbc();
-
-        currentPwdField = addLabeledPassword(card, "Current Password*", gbc, 0);
-        newPwdField     = addLabeledPassword(card, "New Password*",     gbc, 1);
-        confirmPwdField = addLabeledPassword(card, "Confirm Password*", gbc, 2);
-
-        root.add(card, BorderLayout.CENTER);
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 10));
-        buttons.setOpaque(false);
-
-        securityEnableBtn = makePrimaryButton("Enable Edit");
-        securitySaveBtn   = makeSecondaryButton("Update Password");
-        securitySaveBtn.setEnabled(false);
-
-        securityEnableBtn.addActionListener(this::enableSecurityEdit);
-        securitySaveBtn.addActionListener(this::saveSecurityInfo);
-
-        buttons.add(securityEnableBtn);
-        buttons.add(securitySaveBtn);
-
-        root.add(buttons, BorderLayout.SOUTH);
-
-        setSecurityEditable(false);
-        return root;
-    }
-
-    // ------------------ Authorized Pickup Tab (placeholder) ------------------
-    private JComponent buildPickupTab() {
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(MAIN_BG);
-        root.setBorder(new EmptyBorder(18, 24, 24, 24));
-
-        JLabel heading = new JLabel("Authorized Pickup");
-        heading.setFont(new Font("Segoe UI", Font.BOLD, 20));
-        heading.setForeground(PRIMARY);
-
-        JLabel sub = new JLabel("Manage people who are allowed to collect packages on your behalf.");
-        sub.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        sub.setForeground(new Color(90, 100, 110));
-
-        JLabel comingSoon = new JLabel("Authorized pickup management coming soon...", JLabel.CENTER);
-        comingSoon.setFont(new Font("Segoe UI", Font.ITALIC, 14));
-        comingSoon.setForeground(new Color(110, 110, 120));
-
-        JPanel top = new JPanel(new BorderLayout());
-        top.setOpaque(false);
-        top.add(heading, BorderLayout.NORTH);
-        top.add(sub, BorderLayout.SOUTH);
-
-        root.add(top, BorderLayout.NORTH);
-        root.add(comingSoon, BorderLayout.CENTER);
-
-        return root;
-    }
-
-    // --------------------------------------------------------------------
-    // Form helpers
-    // --------------------------------------------------------------------
-    private JPanel buildFormCard() {
-        JPanel card = new JPanel(new GridBagLayout());
-        card.setBackground(CARD_BG);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(230, 235, 240)),
-                new EmptyBorder(20, 20, 20, 20)
-        ));
-        return card;
-    }
-
-    private GridBagConstraints baseGbc() {
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(10, 10, 10, 10);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.weightx = 0.5;
-        return gbc;
-    }
-
-    private JTextField addLabeledField(JPanel parent, String label,
-                                       GridBagConstraints gbc, int col, int row) {
-        gbc.gridx = col;
-        gbc.gridy = row * 2;
-        gbc.gridwidth = 1;
-
-        JLabel l = new JLabel(label);
-        l.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        parent.add(l, gbc);
-
-        gbc.gridy = row * 2 + 1;
-        JTextField field = new JTextField();
-        field.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        field.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(FIELD_BORDER),
-                new EmptyBorder(4, 6, 4, 6)
-        ));
-        parent.add(field, gbc);
-        return field;
-    }
-
-    private JComboBox<String> addLabeledCombo(JPanel parent, String label,
-                                              GridBagConstraints gbc, int col, int row) {
-        gbc.gridx = col;
-        gbc.gridy = row * 2;
-        gbc.gridwidth = 2; // make it span nicely
-
-        JLabel l = new JLabel(label);
-        l.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        parent.add(l, gbc);
-
-        gbc.gridy = row * 2 + 1;
-        JComboBox<String> combo = new JComboBox<>(PICKUP_LOCATIONS);
-        combo.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        combo.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(FIELD_BORDER),
-                new EmptyBorder(2, 4, 2, 4)
-        ));
-        parent.add(combo, gbc);
-        return combo;
-    }
-
-    private JPasswordField addLabeledPassword(JPanel parent, String label,
-                                              GridBagConstraints gbc, int row) {
-        gbc.gridx = 0;
-        gbc.gridy = row * 2;
-        gbc.gridwidth = 2;
-
-        JLabel l = new JLabel(label);
-        l.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        parent.add(l, gbc);
-
-        gbc.gridy = row * 2 + 1;
-        JPasswordField field = new JPasswordField();
-        field.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        field.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(FIELD_BORDER),
-                new EmptyBorder(4, 6, 4, 6)
-        ));
-        parent.add(field, gbc);
-        return field;
-    }
-
-    private JButton makePrimaryButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        b.setBackground(new Color(10,45,50));
-        b.setForeground(Color.WHITE);
-        b.setFocusPainted(false);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setBorder(new EmptyBorder(8, 16, 8, 16));
-        b.setOpaque(true);
-        b.setContentAreaFilled(true);
-        b.setBorderPainted(false);
-        return b;
-    }
-
-    private JButton makeSecondaryButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        styleSecondaryButton(b);
-        return b;
-    }
-
-    private void styleSecondaryButton(JButton b) {
-        b.setBackground(SECONDARY_BTN_BG);
-        b.setForeground(SECONDARY_BTN_FG);
-        b.setFocusPainted(false);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setBorder(new EmptyBorder(8, 16, 8, 16));
-        b.setOpaque(true);
-        b.setContentAreaFilled(true);
-        b.setBorderPainted(false);
-    }
-
-    // --------------------------------------------------------------------
-    // Populate from model
-    // --------------------------------------------------------------------
-    private void populateFromModel() {
-        // Split username into first + last just for display
-        String username = safe(customer.getUsername());
-        String first = username;
-        String last = "";
-        if (username.contains(" ")) {
-            int space = username.indexOf(' ');
-            first = username.substring(0, space);
-            last = username.substring(space + 1);
-        }
-
-        if (firstNameField != null) firstNameField.setText(first);
-        if (lastNameField  != null) lastNameField.setText(last);
-
-        if (phoneField != null) phoneField.setText(safe(customer.getPhone()));
-        if (emailField != null) emailField.setText(safe(customer.getEmail()));
-        if (trnField   != null) trnField.setText(safe(customer.getTrn()));
-
-        if (pickupCombo != null) {
-            // default to first location for now
-            pickupCombo.setSelectedIndex(0);
-        }
-
-        // Address decoding: we store "a1 | a2 | city | state | zip | country"
-        String addr = safe(customer.getAddress());
-        String[] parts = addr.split("\\|");
-        String a1 = parts.length > 0 ? parts[0].trim() : "";
-        String a2 = parts.length > 1 ? parts[1].trim() : "";
-        String city = parts.length > 2 ? parts[2].trim() : "";
-        String state = parts.length > 3 ? parts[3].trim() : "";
-        String zip = parts.length > 4 ? parts[4].trim() : "";
-        String country = parts.length > 5 ? parts[5].trim() : "";
-
-        if (addr1Field    != null) addr1Field.setText(a1);
-        if (addr2Field    != null) addr2Field.setText(a2);
-        if (cityField     != null) cityField.setText(city);
-        if (stateField    != null) stateField.setText(state);
-        if (zipField      != null) zipField.setText(zip);
-        if (countryField  != null) countryField.setText(country);
-    }
-
-    // --------------------------------------------------------------------
-    // Enable / disable editing
-    // --------------------------------------------------------------------
-    private void setPersonalEditable(boolean editable) {
-        // names and TRN stay read-only
-        firstNameField.setEditable(editable);
-        lastNameField.setEditable(editable);
-        trnField.setEditable(false);
-
-        phoneField.setEditable(editable);
-        emailField.setEditable(editable);
-        pickupCombo.setEnabled(editable);
-    }
-
-    private void setAddressEditable(boolean editable) {
-        addr1Field.setEditable(editable);
-        addr2Field.setEditable(editable);
-        cityField.setEditable(editable);
-        stateField.setEditable(editable);
-        zipField.setEditable(editable);
-        countryField.setEditable(editable);
-    }
-
-    private void setSecurityEditable(boolean editable) {
-        currentPwdField.setEditable(editable);
-        newPwdField.setEditable(editable);
-        confirmPwdField.setEditable(editable);
-    }
-
-    // --------------------------------------------------------------------
-    // Button handlers
-    // --------------------------------------------------------------------
-    private void enablePersonalEdit(ActionEvent e) {
-        setPersonalEditable(true);
-        personalSaveBtn.setEnabled(true);
-        styleSecondaryButton(personalSaveBtn); 
-    }
-
-    private void enableAddressEdit(ActionEvent e) {
-        setAddressEditable(true);
-        addressSaveBtn.setEnabled(true);
-        styleSecondaryButton(addressSaveBtn);
-    }
-
-    private void enableSecurityEdit(ActionEvent e) {
-        setSecurityEditable(true);
-        securitySaveBtn.setEnabled(true);
-        styleSecondaryButton(securitySaveBtn);
-    }
-
-    // --------------------------------------------------------------------
-    // Button handlers
-    // --------------------------------------------------------------------
-    private void savePersonalInfo(ActionEvent e) {
-        String first = firstNameField.getText().trim();
-        String last  = lastNameField.getText().trim();
-        String phone = phoneField.getText().trim();
-        String email = emailField.getText().trim();
-
-        if (first.isEmpty() || last.isEmpty() ||
-                phone.isEmpty() || email.isEmpty()) {
-            JOptionPane.showMessageDialog(this,
-                    "First name, last name, phone and email are required.",
-                    "Validation Error", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        // Simple validation for names (letters / spaces / hyphen / apostrophe)
-        if (!first.matches("[A-Za-z\\s'-]{2,}") ||
-                !last.matches("[A-Za-z\\s'-]{2,}")) {
-            JOptionPane.showMessageDialog(this,
-                    "Please enter a valid first and last name.",
-                    "Validation Error", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        // Phone validation (same pattern as Customer.isValidPhone)
-        if (!phone.matches("^(\\d{10}|\\d{3}-\\d{3}-\\d{4})$")) {
-            JOptionPane.showMessageDialog(this,
-                    "Phone must be 10 digits or in the format 876-555-1234.",
-                    "Validation Error", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        // Email validation (same pattern as Customer.isValidEmail)
-        String emailRegex = "^[A-Za-z0-9._%+-]+@(gmail|yahoo|outlook|hotmail|icloud)\\.[A-Za-z]{2,6}$";
-        if (!email.matches(emailRegex)) {
-            JOptionPane.showMessageDialog(this,
-                    "Please enter a valid email (gmail, yahoo, outlook, hotmail, icloud).",
-                    "Validation Error", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        // --- Update model ---
-        customer.setUsername(first + " " + last);
-        customer.setPhone(phone);
-        customer.setEmail(email);
-
-        @SuppressWarnings("unused")
-        String pickupLocation = (String) pickupCombo.getSelectedItem();
-
-        // --- Save to DB (and file backup) ---
-        boolean ok = customerController.updateCustomer(customer);
-        if (!ok) {
-            JOptionPane.showMessageDialog(this,
-                    "Could not save profile to the database. Please try again.",
-                    "Database Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        setPersonalEditable(false);
-        personalSaveBtn.setEnabled(false);
-
-        JOptionPane.showMessageDialog(this,
-                "Profile updated successfully.",
-                "Saved", JOptionPane.INFORMATION_MESSAGE);
-
-        // refresh fields from (possibly reloaded) model
-        populateFromModel();
-    }
-
-    private void saveAddressInfo(ActionEvent e) {
-        String a1      = addr1Field.getText().trim();
-        String city    = cityField.getText().trim();
-        String state   = stateField.getText().trim();
-        String country = countryField.getText().trim();
-
-        boolean isJamaica = country.equalsIgnoreCase("jamaica");
-
-        // basic required fields
-        if (a1.isEmpty() || city.isEmpty() || country.isEmpty()) {
-            JOptionPane.showMessageDialog(this,
-                    "Please fill in all required address fields (*).",
-                    "Validation Error", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        // state required only for non-Jamaica countries
-        if (!isJamaica && state.isEmpty()) {
-            JOptionPane.showMessageDialog(this,
-                    "State is required for countries outside Jamaica.",
-                    "Validation Error", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        String encoded = String.join(" | ",
-                a1,
-                addr2Field.getText().trim(),
-                city,
-                state,
-                zipField.getText().trim(),
-                country
-        );
-
-        // --- Save to DB (and file backup) via controller ---
-        boolean ok = customerController.updateAddress(customer, encoded);
-        if (!ok) {
-            JOptionPane.showMessageDialog(this,
-                    "Could not save address to the database. Please try again.",
-                    "Database Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        setAddressEditable(false);
-        addressSaveBtn.setEnabled(false);
-
-        JOptionPane.showMessageDialog(this,
-                "Address updated successfully.",
-                "Saved", JOptionPane.INFORMATION_MESSAGE);
-
-        // If we were forcing address on first login, unlock everything
-        if (forceAddress) {
-            forceAddress = false;
-            if (tabbedPane != null) {
-                tabbedPane.setEnabledAt(0, true);
-                tabbedPane.setEnabledAt(2, true);
-                tabbedPane.setEnabledAt(3, true);
-            }
-            if (backButton != null) {
-                backButton.setEnabled(true);
-                backButton.addActionListener(ev ->
-                        mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
-            }
+    private void loadPickups() {
+        pickupModel.setRowCount(0);
+        pickupRows.clear();
+        pickupRows.addAll(controller.getAuthorizedPickups(customer));
+        for (AuthorizedPickup p : pickupRows) {
+            pickupModel.addRow(new Object[]{new UI.Cell("user", p.getFullName(), null), p.getPhone(), p.getRelationship()});
         }
     }
 
-    private void saveSecurityInfo(ActionEvent e) {
-        String current = new String(currentPwdField.getPassword());
-        String newPwd  = new String(newPwdField.getPassword());
-        String confirm = new String(confirmPwdField.getPassword());
-
-        if (newPwd.isEmpty()) {
-            JOptionPane.showMessageDialog(this,
-                    "New password cannot be empty.",
-                    "Error", JOptionPane.ERROR_MESSAGE);
-            return;
+    private void addPickupPerson() {
+        JTextField name = UI.field("e.g. Mary Brown");
+        JTextField ph = UI.field("876-555-1234");
+        CustomerSignupPanel.limit(ph, "[\\d-]{0,12}");
+        JComboBox<String> rel = UI.combo(RELATIONSHIPS);
+        UI.Form f = new UI.Form().add("Full name", name).add("Phone", ph).add("Relationship", rel);
+        while (UI.formDialog(this, "Add authorized person", f.panel())) {
+            String err = controller.addAuthorizedPickup(customer, name.getText(), ph.getText(), (String) rel.getSelectedItem());
+            if (err == null) { loadPickups(); return; }
+            UI.warn(this, err);
         }
-
-        if (!newPwd.equals(confirm)) {
-            JOptionPane.showMessageDialog(this,
-                    "New password and confirmation do not match.",
-                    "Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        // --- Update DB (and file backup) via controller ---
-        boolean ok = customerController.changePassword(customer, current, newPwd);
-        if (!ok) {
-            JOptionPane.showMessageDialog(this,
-                    "Current password is incorrect or database error occurred.",
-                    "Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        setSecurityEditable(false);
-        securitySaveBtn.setEnabled(false);
-        currentPwdField.setText("");
-        newPwdField.setText("");
-        confirmPwdField.setText("");
-
-        JOptionPane.showMessageDialog(this,
-                "Password updated successfully.",
-                "Saved", JOptionPane.INFORMATION_MESSAGE);
     }
 
-    // --------------------------------------------------------------------
-    // Persistence helper (update single customer and save file)
-    // --------------------------------------------------------------------
-    private void persistCustomer() {
-        List<Customer> all = customerController.getAllCustomers();
-        for (int i = 0; i < all.size(); i++) {
-            if (all.get(i).getTrn().equalsIgnoreCase(customer.getTrn())) {
-                all.set(i, customer);
-                break;
-            }
-        }
-        customerController.reloadCustomers();
-    }
-
-    private String safe(String s) {
-        return (s == null) ? "" : s;
+    private void removePickupPerson() {
+        int i = UI.selectedModelRow(pickupTable);
+        if (i < 0) { UI.warn(this, "Select a person first."); return; }
+        AuthorizedPickup p = pickupRows.get(i);
+        if (!UI.confirm(this, "Remove " + p.getFullName() + " from your authorized pickup list?")) return;
+        String err = controller.removeAuthorizedPickup(customer, p);
+        if (err != null) UI.warn(this, err);
+        loadPickups();
     }
 }

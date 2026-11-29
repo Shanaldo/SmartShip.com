@@ -2,160 +2,75 @@ package storage;
 
 import model.Driver;
 
-import java.sql.*;
-import java.util.ArrayList;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 
+/**
+ * DriverDAO
+ * ---------
+ * All SQL for the drivers table. driver_id is the licence number.
+ */
 public class DriverDAO {
 
-    // ---------- READ ALL ----------
+    private static final String COLUMNS =
+            "driver_id, username, password, fname, lname, phone_number, vehicle_type, vehicle_capacity, status";
+
+    private static Driver map(ResultSet rs) throws SQLException {
+        Driver d = new Driver();
+        d.setLicenseNumber(rs.getString("driver_id"));
+        d.setUsername(rs.getString("username"));
+        d.setPassword(rs.getString("password"));
+        d.setFname(rs.getString("fname"));
+        d.setLname(rs.getString("lname"));
+        d.setPhoneNumber(rs.getString("phone_number"));
+        d.setVehicleType(rs.getString("vehicle_type"));
+        d.setVehicleCapacity(rs.getInt("vehicle_capacity"));   // after type, so a saved "Other" capacity wins
+        d.setStatus(rs.getString("status"));
+        return d;
+    }
+
     public List<Driver> findAll() {
-        List<Driver> list = new ArrayList<>();
-
-        String sql = "SELECT driver_id, username, password, fname, lname, " +
-                     "phone_number, vehicle_type, vehicle_capacity, status " +
-                     "FROM drivers";
-
-        try (Connection con = Database.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-
-            while (rs.next()) {
-                Driver d = new Driver();
-
-                d.setLicenseNumber(rs.getString("driver_id"));
-                d.setUsername(rs.getString("username"));
-                d.setPassword(rs.getString("password"));
-                d.setFname(rs.getString("fname"));
-                d.setLname(rs.getString("lname"));
-                d.setPhoneNumber(rs.getString("phone_number"));
-                d.setVehicleType(rs.getString("vehicle_type"));
-                d.setVehicleCapacity(rs.getInt("vehicle_capacity"));
-                d.setStatus(rs.getString("status"));
-
-                list.add(d);
-            }
-
-        } catch (SQLException e) {
-            System.out.println("[DriverDAO.findAll] DB error");
-            e.printStackTrace();
-        }
-
-        return list;
+        return Database.query("SELECT " + COLUMNS + " FROM drivers ORDER BY lname, fname", DriverDAO::map);
     }
 
-    // ---------- INSERT ----------
-    public boolean insert(Driver d) {
-        String sql =
-            "INSERT INTO drivers " +
-            "(driver_id, username, password, fname, lname, phone_number, " +
-            " vehicle_type, vehicle_capacity, status) " +
-            "VALUES (?,?,?,?,?,?,?,?,?)";
-
-        try (Connection con = Database.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql)) {
-
-            ps.setString(1, d.getLicenseNumber());
-            ps.setString(2, d.getUsername());
-            ps.setString(3, d.getPassword());
-            ps.setString(4, d.getFname());
-            ps.setString(5, d.getLname());
-            ps.setString(6, d.getPhoneNumber());
-            ps.setString(7, d.getVehicleType());
-            ps.setInt(8, d.getVehicleCapacity());
-            ps.setString(9, d.getStatus());
-
-            return ps.executeUpdate() == 1;
-
-        } catch (SQLException e) {
-            System.out.println("[DriverDAO.insert] DB error");
-            e.printStackTrace();
-            return false;
-        }
-    }
-
-    // ---------- FIND BY ID ----------
     public Driver findById(String driverId) {
-        String sql =
-            "SELECT driver_id, username, password, fname, lname, " +
-            "phone_number, vehicle_type, vehicle_capacity, status " +
-            "FROM drivers WHERE driver_id = ?";
-
-        try (Connection con = Database.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql)) {
-
-            ps.setString(1, driverId);
-
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    Driver d = new Driver();
-
-                    d.setLicenseNumber(rs.getString("driver_id"));
-                    d.setUsername(rs.getString("username"));
-                    d.setPassword(rs.getString("password"));
-                    d.setFname(rs.getString("fname"));
-                    d.setLname(rs.getString("lname"));
-                    d.setPhoneNumber(rs.getString("phone_number"));
-                    d.setVehicleType(rs.getString("vehicle_type"));
-                    d.setVehicleCapacity(rs.getInt("vehicle_capacity"));
-                    d.setStatus(rs.getString("status"));
-
-                    return d;
-                }
-            }
-
-        } catch (SQLException e) {
-            System.out.println("[DriverDAO.findById] DB error");
-            e.printStackTrace();
-        }
-
-        return null;
+        return Database.queryOne("SELECT " + COLUMNS + " FROM drivers WHERE driver_id = ?", DriverDAO::map, driverId);
     }
 
-    // ---------- UPDATE ----------
-    public boolean update(Driver d) {
-        String sql =
-            "UPDATE drivers SET " +
-            "username=?, password=?, fname=?, lname=?, phone_number=?, " +
-            "vehicle_type=?, vehicle_capacity=?, status=? " +
-            "WHERE driver_id=?";
-
-        try (Connection con = Database.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql)) {
-
-            ps.setString(1, d.getUsername());
-            ps.setString(2, d.getPassword());
-            ps.setString(3, d.getFname());
-            ps.setString(4, d.getLname());
-            ps.setString(5, d.getPhoneNumber());
-            ps.setString(6, d.getVehicleType());
-            ps.setInt(7, d.getVehicleCapacity());
-            ps.setString(8, d.getStatus());
-            ps.setString(9, d.getLicenseNumber());
-
-            return ps.executeUpdate() == 1;
-
-        } catch (SQLException e) {
-            System.out.println("[DriverDAO.update] DB error");
-            e.printStackTrace();
-            return false;
-        }
+    /** Drivers log in with their licence number (also stored as username). */
+    public Driver findByLoginIdentifier(String identifier) {
+        return Database.queryOne("SELECT " + COLUMNS + " FROM drivers WHERE driver_id = ? OR username = ? LIMIT 1",
+                DriverDAO::map, identifier, identifier);
     }
 
-    // ---------- DELETE ----------
+    public boolean exists(String driverId) {
+        return Database.queryOne("SELECT 1 FROM drivers WHERE driver_id = ?", rs -> 1, driverId) != null;
+    }
+
+    public boolean insert(Driver d) {
+        return Database.update("INSERT INTO drivers (" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?)",
+                d.getLicenseNumber(), d.getUsername(), d.getPassword(), d.getFname(), d.getLname(),
+                d.getPhoneNumber(), d.getVehicleType(), d.getVehicleCapacity(), d.getStatus()) == 1;
+    }
+
+    /** Updates details but NOT the password – editing a driver no longer resets it. */
+    public boolean updateDetails(Driver d) {
+        return Database.update("UPDATE drivers SET fname=?, lname=?, phone_number=?, vehicle_type=?, "
+                        + "vehicle_capacity=?, status=? WHERE driver_id=?",
+                d.getFname(), d.getLname(), d.getPhoneNumber(), d.getVehicleType(),
+                d.getVehicleCapacity(), d.getStatus(), d.getLicenseNumber()) == 1;
+    }
+
+    public boolean updateStatus(String driverId, String status) {
+        return Database.update("UPDATE drivers SET status=? WHERE driver_id=?", status, driverId) == 1;
+    }
+
+    public boolean updatePassword(String driverId, String hashedPassword) {
+        return Database.update("UPDATE drivers SET password=? WHERE driver_id=?", hashedPassword, driverId) == 1;
+    }
+
     public boolean delete(String driverId) {
-        String sql = "DELETE FROM drivers WHERE driver_id=?";
-
-        try (Connection con = Database.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql)) {
-
-            ps.setString(1, driverId);
-            return ps.executeUpdate() == 1;
-
-        } catch (SQLException e) {
-            System.out.println("[DriverDAO.delete] DB error");
-            e.printStackTrace();
-            return false;
-        }
+        return Database.update("DELETE FROM drivers WHERE driver_id=?", driverId) == 1;
     }
 }

@@ -1,415 +1,252 @@
 package view.panel;
 
-import javax.swing.*;
-import javax.swing.text.*;
-import java.awt.*;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Random;
-import controller.*;
-import model.*;
+import controller.PaymentController;
+import controller.ShipmentController;
+import model.Customer;
+import model.Shipment;
+import util.Format;
 import view.SmartShipMainFrame;
+import view.util.Theme;
+import view.util.UI;
 
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import java.awt.*;
+
+/**
+ * CustomerCreateShipmentPanel
+ * ---------------------------
+ * Form for a new shipment, with a live price quote on the right that updates
+ * as the customer types (using the same PaymentController.quote(...) that the
+ * invoice uses, so the price shown here is the price they'll be charged).
+ */
 public class CustomerCreateShipmentPanel extends JPanel {
 
-    // ---------- Sizing ----------
-    private static final int FIELD_W = 260, FIELD_H = 26, DIM_W = 60;
-    private static final int LABEL_MIN_W = 220;
-
-    // ---------- Colors ----------
-    private static final Color BG_SOFT     = new Color(240, 245, 244);
-    private static final Color PRIMARY     = new Color(14, 107, 74);
-    private static final Color FIELD_BG    = Color.WHITE;
-    private static final Color FIELD_BORDER= new Color(205, 212, 215);
-
-    private final SmartShipMainFrame mainFrame;
+    private final SmartShipMainFrame frame;
     private final Customer customer;
-    private final ShipmentController shipmentController;
 
-    private JTextField senderNameField, senderPhoneField, senderAddressField;
-    private JTextField recipientNameField, recipientPhoneField, recipientAddressField;
-    private JTextField weightField, lengthField, widthField, heightField;
-    private JComboBox<String> typeBox, zoneBox;
+    private final JTextField senderName = UI.field(null);
+    private final JTextField senderPhone = UI.field("876-555-1234");
+    private final JTextField senderAddress = UI.field(null);
+    private final JTextField recipientName = UI.field("e.g. Jane Doe");
+    private final JTextField recipientPhone = UI.field("876-555-1234");
+    private final JTextField recipientAddress = UI.field("Street, town, parish");
+    private final JTextField weight = UI.field("kg");
+    private final JTextField length = UI.field("L");
+    private final JTextField width = UI.field("W");
+    private final JTextField height = UI.field("H");
+    private final JComboBox<String> type = UI.combo(ShipmentController.TYPES);
+    private final JComboBox<String> zone = UI.combo(ShipmentController.ZONES);
 
-    private final List<JLabel> labelRefs = new ArrayList<>();
+    private double distanceKm;   // generated once per zone choice, so the quote doesn't jump around
 
-    public CustomerCreateShipmentPanel(SmartShipMainFrame mainFrame, Customer customer, ShipmentController shipmentController) {
-        this.mainFrame = mainFrame;
+    private final JLabel qBillable = quoteValue(), qDistance = quoteValue(), qType = quoteValue(), qTotal = new JLabel("—");
+
+    public CustomerCreateShipmentPanel(SmartShipMainFrame frame, Customer customer) {
+        this.frame = frame;
         this.customer = customer;
-        this.shipmentController = shipmentController;
-        initUI();
-        autoFillSenderInfo(); 
-    }
-
-    private void initUI() {
         setLayout(new BorderLayout());
-        setBackground(BG_SOFT);
 
-        JLabel title = new JLabel("Create New Shipment", JLabel.CENTER);
-        title.setFont(new Font("Segoe UI", Font.BOLD, 28));
-        title.setForeground(PRIMARY);
-        title.setBorder(BorderFactory.createEmptyBorder(16, 0, 8, 0));
-        add(title, BorderLayout.NORTH);
 
-        JPanel outer = new JPanel(new GridBagLayout());
-        outer.setOpaque(false);
-        add(outer, BorderLayout.CENTER);
+        JPanel content = new JPanel(new BorderLayout(18, 0));
+        content.setOpaque(false);
+        content.add(buildForm(), BorderLayout.CENTER);
+        content.add(buildQuoteCard(), BorderLayout.EAST);
 
-        JPanel form = new JPanel(new GridBagLayout());
-        form.setOpaque(false);
-        form.setBorder(BorderFactory.createEmptyBorder(6, 24, 16, 24));
+        add(UI.page(UI.header("Create Shipment", "Fill in the details – your price updates as you type."), content));
 
-        GridBagConstraints L = new GridBagConstraints();
-        L.gridx = 0; L.anchor = GridBagConstraints.EAST; L.insets = new Insets(8, 8, 8, 4);
+        prefill();
+        wireLiveQuote();
+        zone.setSelectedIndex(0);
+        regenerateDistance();
+    }
 
-        GridBagConstraints R = new GridBagConstraints();
-        R.gridx = 1; R.anchor = GridBagConstraints.WEST; R.insets = new Insets(8, 0, 8, 4);
-        R.fill = GridBagConstraints.NONE;  R.weightx = 0;
+    // ---------------- Form ----------------
+    private JComponent buildForm() {
+        CustomerSignupPanel.limit(weight, "\\d{0,3}(\\.\\d{0,2})?");
+        for (JTextField f : new JTextField[]{length, width, height}) {
+            CustomerSignupPanel.limit(f, "\\d{0,3}");
+            f.setColumns(4);
+        }
+        CustomerSignupPanel.limit(senderPhone, "[\\d-]{0,12}");
+        CustomerSignupPanel.limit(recipientPhone, "[\\d-]{0,12}");
 
-        int y = 0;
-
-        // Sender
-        addRow(form, L, R, "Sender Name:",     senderNameField    = field(""), y++);
-        addRow(form, L, R, "Sender Phone:",    senderPhoneField   = field(""), y++);
-        addRow(form, L, R, "Sender Address:",  senderAddressField = field(""), y++);
-
-        // Recipient
-        addRow(form, L, R, "Recipient Name:",    recipientNameField    = field(""), y++);
-        addRow(form, L, R, "Recipient Phone:",   recipientPhoneField   = field(""), y++);
-        addRow(form, L, R, "Recipient Address:", recipientAddressField = field(""), y++);
-
-        // Package
-        addRow(form, L, R, "Weight (kg):", weightField = field(""), y++);
-
-        // Dimensions
-        lengthField = dimField(); widthField = dimField(); heightField = dimField();
-        JPanel dims = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        JPanel dims = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         dims.setOpaque(false);
-        dims.add(lengthField);  dims.add(new JLabel("×"));
-        dims.add(widthField);   dims.add(new JLabel("×"));
-        dims.add(heightField);
-        addRow(form, L, R, "Dimensions (L × W × H):", dims, y++);
+        for (JTextField f : new JTextField[]{length, width, height}) f.setPreferredSize(new Dimension(90, view.util.FlatComboBoxUI.HEIGHT));
+        dims.add(length); dims.add(centered("×")); dims.add(width); dims.add(centered("×")); dims.add(height);
+        dims.add(UI.muted("  cm"));
 
-        typeBox = combo(new String[]{"Standard", "Express", "Fragile"});
-        addRow(form, L, R, "Shipment Type:", typeBox, y++);
+        UI.Form f = new UI.Form();
+        f.addWide(section("Sender"));
+        f.add("Name", senderName).add("Phone", senderPhone).add("Pickup address", senderAddress);
+        f.addWide(section("Recipient"));
+        f.add("Name", recipientName).add("Phone", recipientPhone).add("Delivery address", recipientAddress);
+        f.addWide(section("Package"));
+        f.add("Weight (kg)", weight).add("Size in cm (L × W × H)", dims).add("Service type", type).add("Destination zone", zone);
 
-        zoneBox = combo(new String[]{"Zone 1", "Zone 2", "Zone 3", "Zone 4"});
-        addRow(form, L, R, "Destination Zone:", zoneBox, y++);
-
-        // Buttons
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.CENTER, 14, 6));
-        JButton createBtn = new JButton("Create Shipment");
-        JButton backBtn   = new JButton("Back");
-        stylePrimaryButton(createBtn);
-        stylePrimaryButton(backBtn);
-        buttons.add(createBtn);
-        buttons.add(backBtn);
-
-        GridBagConstraints B = new GridBagConstraints();
-        B.gridx = 1; B.gridy = y; B.anchor = GridBagConstraints.CENTER;
-        B.insets = new Insets(12, 0, 0, 0);
-        form.add(buttons, B);
-
-        form.setPreferredSize(new Dimension(720, form.getPreferredSize().height));
-        outer.add(form, new GridBagConstraints());
-
-        equalizeLabelWidths();
-
-        // Filters
-        limitToDigitsDecimal(weightField, 2);
-        limitPhoneInput(senderPhoneField);
-        limitPhoneInput(recipientPhoneField);
-        limitToDigitsMax(lengthField, 4);
-        limitToDigitsMax(widthField, 4);
-        limitToDigitsMax(heightField, 4);
-
-        // Actions
-        createBtn.addActionListener(e -> handleCreateShipment());
-        backBtn.addActionListener(e -> mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
+        JPanel card = UI.card(new BorderLayout());
+        card.add(f.panel(), BorderLayout.NORTH);
+        JScrollPane sp = new JScrollPane(card);
+        sp.setBorder(null);
+        sp.setOpaque(false);
+        sp.getViewport().setOpaque(false);
+        sp.getVerticalScrollBar().setUnitIncrement(16);
+        SwingUtilities.invokeLater(() -> sp.getViewport().setViewPosition(new Point(0, 0)));   // always open at the top
+        return sp;
     }
 
-    // Autofill sender fields
-    private void autoFillSenderInfo() {
-        if (customer == null) return;
+    private JComponent buildQuoteCard() {
+        JPanel card = UI.card(new BorderLayout(0, 12));
+        card.setPreferredSize(new Dimension(310, 0));
 
-        senderNameField.setText(safe(customer.getUsername()));
-        senderPhoneField.setText(safe(customer.getPhone()));
-        senderAddressField.setText(formatAddress(customer.getAddress()));
+        JPanel rows = new JPanel(new GridLayout(0, 1, 0, 8));
+        rows.setOpaque(false);
+        rows.add(UI.title("Your quote"));
+        rows.add(quoteRow("Billable weight", qBillable));
+        rows.add(quoteRow("Estimated distance", qDistance));
+        rows.add(quoteRow("Service", qType));
+
+        JPanel totalBox = new UI.RoundedPanel(12, Theme.PRIMARY_LIGHT, null);
+        totalBox.setLayout(new BorderLayout());
+        totalBox.setBorder(new EmptyBorder(14, 16, 14, 16));
+        totalBox.add(UI.muted("<html>ESTIMATED TOTAL<br>includes 10% fuel surcharge</html>"), BorderLayout.NORTH);
+        qTotal.setFont(Theme.bold(28));
+        qTotal.setForeground(Theme.PRIMARY_DARK);
+        totalBox.add(qTotal, BorderLayout.CENTER);
+
+        JLabel note = UI.muted("<html>Billable weight is the larger of the real weight and the size-based "
+                + "weight (L×W×H ÷ 5000). You'll be invoiced once the package is processed at our warehouse.</html>");
+
+        JButton create = UI.primaryButton("Create shipment");
+        JButton reset = UI.secondaryButton("Clear form");
+        create.addActionListener(e -> handleCreate());
+        reset.addActionListener(e -> clearPackage());
+
+        JPanel buttons = new JPanel(new GridLayout(2, 1, 0, 8));
+        buttons.setOpaque(false);
+        buttons.add(create);
+        buttons.add(reset);
+
+        JPanel center = new JPanel(new BorderLayout(0, 14));
+        center.setOpaque(false);
+        center.add(totalBox, BorderLayout.NORTH);
+        center.add(note, BorderLayout.CENTER);
+
+        card.add(rows, BorderLayout.NORTH);
+        card.add(center, BorderLayout.CENTER);
+        card.add(buttons, BorderLayout.SOUTH);
+        return card;
     }
 
-    private String formatAddress(String raw) {
-        raw = safe(raw);
-        if (raw.isEmpty()) return "";
-
-        String[] p = raw.split("\\|");
-        String a1 = p.length > 0 ? p[0].trim() : "";
-        String a2 = p.length > 1 ? p[1].trim() : "";
-        String city = p.length > 2 ? p[2].trim() : "";
-        String state = p.length > 3 ? p[3].trim() : "";
-        String zip = p.length > 4 ? p[4].trim() : "";
-        String country = p.length > 5 ? p[5].trim() : "";
-
-        StringBuilder sb = new StringBuilder();
-        append(sb, a1);
-        append(sb, a2);
-        append(sb, city);
-        if (!state.equalsIgnoreCase("placeholder")) append(sb, state);
-        append(sb, zip);
-        append(sb, country);
-
-        return sb.toString();
+    private static JLabel section(String text) {
+        JLabel l = new JLabel(text.toUpperCase());
+        l.setFont(Theme.bold(12));
+        l.setForeground(Theme.PRIMARY);
+        l.setBorder(new EmptyBorder(10, 0, 2, 0));
+        return l;
     }
 
-    private void append(StringBuilder sb, String part) {
-        if (part.isEmpty()) return;
-        if (sb.length() > 0) sb.append(", ");
-        sb.append(part);
+    private static JLabel centered(String s) {
+        JLabel l = new JLabel(s, SwingConstants.CENTER);
+        l.setForeground(Theme.TEXT_MUTED);
+        return l;
     }
 
-    private String safe(String s) {
-        return s == null ? "" : s.trim();
+    private static JLabel quoteValue() {
+        JLabel l = new JLabel("—");
+        l.setFont(Theme.bold(13));
+        l.setForeground(Theme.TEXT);
+        return l;
     }
 
-    // ---------- helpers ----------
-    private void addRow(JPanel p, GridBagConstraints L, GridBagConstraints R, String label, Component field, int y) {
-        GridBagConstraints l = (GridBagConstraints) L.clone(); l.gridy = y;
-        GridBagConstraints r = (GridBagConstraints) R.clone(); r.gridy = y;
-
-        JLabel lbl = new JLabel(label);
-        lbl.setFont(new Font("Segoe UI", Font.PLAIN, 14));
-        labelRefs.add(lbl);
-        p.add(lbl, l);
-        p.add(field, r);
+    private static JPanel quoteRow(String name, JLabel value) {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setOpaque(false);
+        p.add(UI.label(name), BorderLayout.WEST);
+        p.add(value, BorderLayout.EAST);
+        return p;
     }
 
-    private void equalizeLabelWidths() {
-        int max = LABEL_MIN_W;
-        for (JLabel lbl : labelRefs) {
-            max = Math.max(max, lbl.getPreferredSize().width);
-        }
-        for (JLabel lbl : labelRefs) {
-            Dimension d = lbl.getPreferredSize();
-            Dimension fixed = new Dimension(max, d.height);
-            lbl.setPreferredSize(fixed);
-            lbl.setMinimumSize(fixed);
-            lbl.setMaximumSize(fixed);
-        }
+    private void prefill() {
+        senderName.setText(customer.getUsername());
+        senderPhone.setText(customer.getPhone());
+        senderAddress.setText(customer.getAddressDisplay());
     }
 
-    private JTextField field(String text) {
-        JTextField tf = new JTextField(text);
-        tf.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        Dimension d = new Dimension(FIELD_W, FIELD_H);
-        tf.setPreferredSize(d); tf.setMinimumSize(d); tf.setMaximumSize(d);
-        tf.setBackground(FIELD_BG);
-        tf.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(FIELD_BORDER),
-                BorderFactory.createEmptyBorder(2, 6, 2, 6)
-        ));
-        return tf;
+    // ---------------- Live quote ----------------
+    private void wireLiveQuote() {
+        DocumentListener dl = new DocumentListener() {
+            public void insertUpdate(DocumentEvent e) { updateQuote(); }
+            public void removeUpdate(DocumentEvent e) { updateQuote(); }
+            public void changedUpdate(DocumentEvent e) { updateQuote(); }
+        };
+        for (JTextField f : new JTextField[]{weight, length, width, height}) f.getDocument().addDocumentListener(dl);
+        type.addActionListener(e -> updateQuote());
+        zone.addActionListener(e -> regenerateDistance());
     }
 
-    private JTextField dimField() {
-        JTextField tf = new JTextField();
-        tf.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        Dimension d = new Dimension(DIM_W, FIELD_H);
-        tf.setPreferredSize(d); tf.setMinimumSize(d); tf.setMaximumSize(d);
-        tf.setBackground(FIELD_BG);
-        tf.setHorizontalAlignment(JTextField.CENTER);
-        tf.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(FIELD_BORDER),
-                BorderFactory.createEmptyBorder(2, 6, 2, 6)
-        ));
-        return tf;
+    private void regenerateDistance() {
+        distanceKm = frame.getShipmentController().distanceForZone((String) zone.getSelectedItem());
+        updateQuote();
     }
 
-    private JComboBox<String> combo(String[] items) {
-        JComboBox<String> cb = new JComboBox<>(items);
-        cb.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        Dimension d = new Dimension(FIELD_W, FIELD_H + 2);
-        cb.setPreferredSize(d); cb.setMinimumSize(d); cb.setMaximumSize(d);
-        cb.setBackground(FIELD_BG);
-        cb.setBorder(BorderFactory.createLineBorder(FIELD_BORDER));
-        return cb;
+    private Shipment readPackage() {
+        Shipment s = new Shipment();
+        s.setWeight(num(weight));
+        s.setLength(num(length));
+        s.setWidth(num(width));
+        s.setHeight(num(height));
+        s.setType((String) type.getSelectedItem());
+        s.setZone((String) zone.getSelectedItem());
+        s.setDistance(Math.round(distanceKm * 10) / 10.0);
+        return s;
     }
 
-    private void stylePrimaryButton(JButton b) {
-        b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        b.setForeground(Color.BLACK);
-        b.setBackground(PRIMARY);
-        b.setOpaque(true);
-        b.setContentAreaFilled(true);
-        b.setBorder(BorderFactory.createEmptyBorder(8, 18, 8, 18));
-        b.setFocusPainted(false);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+    private void updateQuote() {
+        Shipment s = readPackage();
+        double billable = Math.max(s.getWeight(), PaymentController.volumetricKg(s.getLength(), s.getWidth(), s.getHeight()));
+        qBillable.setText(String.format("%.2f kg", billable));
+        qDistance.setText(String.format("%.1f km (%s)", s.getDistance(), s.getZone()));
+        qType.setText(s.getType());
+        qTotal.setText(s.getWeight() > 0 ? Format.money(PaymentController.quote(s)) : "—");
     }
 
-    // ---------- filters ----------
-    private void limitToDigitsDecimal(JTextField field, int decimals) {
-        String regex = "\\d*(\\.\\d{0," + decimals + "})?";
-        ((AbstractDocument) field.getDocument()).setDocumentFilter(new DocumentFilter() {
-            @Override public void insertString(FilterBypass fb, int offs, String str, AttributeSet a) throws BadLocationException {
-                if (str == null) return;
-                String cur = fb.getDocument().getText(0, fb.getDocument().getLength());
-                String next = cur.substring(0, offs) + str + cur.substring(offs);
-                if (next.matches(regex)) super.insertString(fb, offs, str, a);
-            }
-            @Override public void replace(FilterBypass fb, int o, int l, String t, AttributeSet a) throws BadLocationException {
-                if (t == null) return;
-                String cur = fb.getDocument().getText(0, fb.getDocument().getLength());
-                String next = cur.substring(0, o) + t + cur.substring(o + l);
-                if (next.matches(regex)) super.replace(fb, o, l, t, a);
-            }
-        });
+    private static double num(JTextField f) {
+        try { return Double.parseDouble(f.getText().trim()); } catch (Exception e) { return 0; }
     }
 
-    private void limitToDigitsMax(JTextField field, int max) {
-        final String regex = "\\d{0," + max + "}";
-        ((AbstractDocument) field.getDocument()).setDocumentFilter(new DocumentFilter() {
-            @Override public void insertString(FilterBypass fb, int offs, String str, AttributeSet a) throws BadLocationException {
-                if (str == null) return;
-                String cur = fb.getDocument().getText(0, fb.getDocument().getLength());
-                String next = cur.substring(0, offs) + str + cur.substring(offs);
-                if (next.matches(regex)) super.insertString(fb, offs, str, a);
-            }
-            @Override public void replace(FilterBypass fb, int o, int l, String t, AttributeSet a) throws BadLocationException {
-                if (t == null) return;
-                String cur = fb.getDocument().getText(0, fb.getDocument().getLength());
-                String next = cur.substring(0, o) + t + cur.substring(o + l);
-                if (next.matches(regex)) super.replace(fb, o, l, t, a);
-            }
-        });
-    }
+    // ---------------- Create ----------------
+    private void handleCreate() {
+        Shipment s = readPackage();
+        s.setCustomer(customer);
+        s.setSenderName(senderName.getText().trim());
+        s.setSenderPhone(senderPhone.getText().trim());
+        s.setSenderAddress(senderAddress.getText().trim());
+        s.setRecipientName(recipientName.getText().trim());
+        s.setRecipientPhone(recipientPhone.getText().trim());
+        s.setRecipientAddress(recipientAddress.getText().trim());
 
-    private void limitPhoneInput(JTextField field) {
-        ((AbstractDocument) field.getDocument()).setDocumentFilter(new DocumentFilter() {
-            @Override
-            public void insertString(FilterBypass fb, int offs, String str, AttributeSet a) throws BadLocationException {
-                if (str == null) return;
-                String current = fb.getDocument().getText(0, fb.getDocument().getLength());
-                String next = current.substring(0, offs) + str + current.substring(offs);
-                String digits = next.replaceAll("\\D", "");
-                if (digits.length() <= 10 && next.matches("[0-9\\-]*")) {
-                    super.insertString(fb, offs, str, a);
-                }
-            }
-            @Override
-            public void replace(FilterBypass fb, int offset, int length, String text, AttributeSet attrs)
-                    throws BadLocationException {
-                if (text == null) return;
-                String current = fb.getDocument().getText(0, fb.getDocument().getLength());
-                String next = current.substring(0, offset) + text + current.substring(offset + length);
-                String digits = next.replaceAll("\\D", "");
-                if (digits.length() <= 10 && next.matches("[0-9\\-]*")) {
-                    super.replace(fb, offset, length, text, attrs);
-                }
-            }
-        });
-    }
+        if (!UI.confirm(this, "Create this shipment?\nEstimated price: " + Format.money(PaymentController.quote(s)))) return;
 
-    private boolean isValidRecipientName(String name) {
-        return name.matches("^[A-Z][a-z]+\\s[A-Z][a-z]+$");
-    }
-
-    private boolean isValidPhoneFormat(String phone) {
-        return phone.matches("^\\d{3}-\\d{3}-\\d{4}$");
-    }
-
-    // ---------- logic ----------
-    private void handleCreateShipment() {
-        String senderName = senderNameField.getText().trim();
-        String senderPhone = senderPhoneField.getText().trim();
-        String senderAddress = senderAddressField.getText().trim();
-        String recipientName = recipientNameField.getText().trim();
-        String recipientPhone = recipientPhoneField.getText().trim();
-        String recipientAddress = recipientAddressField.getText().trim();
-        String weightStr = weightField.getText().trim();
-        String lengthStr = lengthField.getText().trim();
-        String widthStr  = widthField.getText().trim();
-        String heightStr = heightField.getText().trim();
-
-        if (senderName.isEmpty() || senderPhone.isEmpty() || senderAddress.isEmpty()
-                || recipientName.isEmpty() || recipientPhone.isEmpty() || recipientAddress.isEmpty()
-                || weightStr.isEmpty() || lengthStr.isEmpty() || widthStr.isEmpty() || heightStr.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Please fill in all required fields.", "Incomplete Form", JOptionPane.WARNING_MESSAGE);
+        String error = frame.getShipmentController().createShipment(s);
+        if (error != null) {
+            UI.warn(this, error);
             return;
         }
-
-        if (!isValidRecipientName(recipientName)) {
-            JOptionPane.showMessageDialog(this,
-                    "Recipient name must include first and last name, both starting with capital letters (e.g., John Doe).",
-                    "Invalid Recipient Name", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        if (!isValidPhoneFormat(recipientPhone)) {
-            JOptionPane.showMessageDialog(this,
-                    "Recipient phone must follow the format: 876-223-9718",
-                    "Invalid Recipient Phone", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        if (!isValidPhoneFormat(senderPhone)) {
-            JOptionPane.showMessageDialog(this,
-                    "Sender phone must follow the format: 876-223-9718",
-                    "Invalid Sender Phone", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        try {
-            double weight = Double.parseDouble(weightStr);
-            double length = Double.parseDouble(lengthStr);
-            double width  = Double.parseDouble(widthStr);
-            double height = Double.parseDouble(heightStr);
-
-            // --- Determine zone and generate distance ---
-            String selectedZone = (String) zoneBox.getSelectedItem();
-            double distance = generateDistanceForZone(selectedZone);
-
-            Shipment shipment = new Shipment(
-                    0, customer,
-                    senderName, senderPhone, senderAddress,
-                    recipientName, recipientPhone, recipientAddress,
-                    weight, length, width, height,
-                    (String) typeBox.getSelectedItem(),
-                    selectedZone,
-                    "Pending", "Unassigned"
-            );
-
-            // >>> Persist the generated distance <<<
-            shipment.setDistance(distance);
-
-            shipment.setTrackingNumber(generateTrackingNumber());
-
-            if (shipmentController.addShipment(shipment)) {
-                JOptionPane.showMessageDialog(this,
-                        "Shipment created successfully!\nTracking Number: " + shipment.getTrackingNumber(),
-                        "Success", JOptionPane.INFORMATION_MESSAGE);
-                mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer));
-            } else {
-                JOptionPane.showMessageDialog(this, "Failed to create shipment. Please try again.", "Error", JOptionPane.ERROR_MESSAGE);
-            }
-        } catch (NumberFormatException ex) {
-            JOptionPane.showMessageDialog(this, "Invalid number format in weight or dimensions.", "Error", JOptionPane.ERROR_MESSAGE);
-        }
+        UI.info(this, "Shipment created!\n\nTracking number: " + s.getTrackingNumber()
+                + "\nBring your package to any SmartShip branch. You'll receive an invoice once it is processed.");
+        frame.switchPanel(new CustomerViewShipmentsPanel(frame, customer));
     }
 
-    private double generateDistanceForZone(String zone) {
-        Random rand = new Random();
-        switch (zone) {
-            case "Zone 1": return 5 + rand.nextDouble() * 15;    // 5–20 km
-            case "Zone 2": return 21 + rand.nextDouble() * 29;   // 21–50 km
-            case "Zone 3": return 51 + rand.nextDouble() * 99;   // 51–150 km
-            case "Zone 4": return 151 + rand.nextDouble() * 149; // 151–300 km
-            default: return 10;
+    private void clearPackage() {
+        for (JTextField f : new JTextField[]{recipientName, recipientPhone, recipientAddress, weight, length, width, height}) {
+            f.setText("");
         }
-    }
-
-    private String generateTrackingNumber() {
-        Random rand = new Random();
-        char first = (char) ('A' + rand.nextInt(26));
-        char second = (char) ('A' + rand.nextInt(26));
-        long digits = Math.abs(rand.nextLong()) % 10000000000L;
-        return String.format("%c%c%010d", first, second, digits);
+        type.setSelectedIndex(0);
+        zone.setSelectedIndex(0);
+        prefill();
     }
 }

@@ -1,464 +1,157 @@
 package view.panel;
 
-import javax.swing.*;
-import javax.swing.table.DefaultTableModel;
-import javax.swing.table.JTableHeader;
-import java.awt.*;
-import java.util.List;
-import java.util.Objects;
-import java.util.stream.Collectors;
-import java.awt.event.ActionEvent;
-
-import controller.PaymentController;
-import controller.ShipmentController;
 import model.Clerk;
 import model.Customer;
 import model.Payment;
 import model.Shipment;
-import storage.FileManager;
-import storage.PaymentDAO;
-import storage.ReceiptGenerator;
+import util.Format;
 import view.SmartShipMainFrame;
-import view.util.ButtonColumn;
+import view.util.*;
+
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.table.DefaultTableModel;
+import java.awt.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * ClerkManagePaymentPanel
  * -----------------------
- * For in-store payments handled by a clerk at pickup/collection.
- *
- * Which uses PaymentDAO (payments table) as the main storage to the database.
+ * The counter: find a customer's unpaid invoice, take payment by cash, card
+ * or their store credit, and print the receipt. The History tab lists all
+ * completed payments.
  */
 public class ClerkManagePaymentPanel extends JPanel {
 
-    private final SmartShipMainFrame mainFrame;
-    private final Clerk clerk;
-    private final ShipmentController shipmentController;
-    private final PaymentController paymentController;
+    private final SmartShipMainFrame frame;
 
-    // DB access
-    private final PaymentDAO paymentDAO = new PaymentDAO();
+    private final DefaultTableModel unpaidModel = UI.model("Invoice #", "Customer", "TRN", "Shipment", "Tracking #", "Amount", "Issued");
+    private final JTable unpaidTable = UI.table(unpaidModel, "No unpaid invoices. ✓");
+    private final List<Payment> unpaidRows = new ArrayList<>();
 
-    private JTable unpaidTable, historyTable;
-    private DefaultTableModel unpaidModel, historyModel;
+    private final DefaultTableModel paidModel = UI.modelWithButton(6, "Receipt #", "Customer", "TRN", "Shipment", "Amount", "Method", "");
+    private final JTable paidTable = UI.table(paidModel, "No payments yet.");
+    private final List<Payment> paidRows = new ArrayList<>();
 
-    private JTextField trnField, trackingField;
+    private final Map<String, Shipment> shipments = new HashMap<>();
+    private final JTextField search = UI.searchField("TRN, name or tracking #");
 
-    // Palette
-    private static final Color PRIMARY = new Color(14, 107, 74);
-    private static final Color BG_SOFT = new Color(240, 245, 244);
-    private static final Color FIELD_BG = Color.WHITE;
-    private static final Color BORDER = new Color(205, 212, 215);
-
-    public ClerkManagePaymentPanel(SmartShipMainFrame mainFrame,
-                                   Clerk clerk,
-                                   ShipmentController shipmentController) {
-        this.mainFrame = mainFrame;
-        this.clerk = clerk;
-        this.shipmentController = shipmentController;
-        this.paymentController = mainFrame.getPaymentController();
-
-        initUI();
-        loadUnpaidInvoices(null, null);
-        loadPaymentHistory(null);
-    }
-
-    // ---------------- UI ----------------
-    private void initUI() {
+    public ClerkManagePaymentPanel(SmartShipMainFrame frame, Clerk clerk) {
+        this.frame = frame;
         setLayout(new BorderLayout());
-        setBackground(BG_SOFT);
-        setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
 
-        // Header
-        JPanel header = new JPanel(new BorderLayout());
-        header.setOpaque(false);
+        JButton refresh = UI.headerButton("Refresh");
+        refresh.addActionListener(e -> load());
 
-        JLabel title = new JLabel("Manage Payments", JLabel.LEFT);
-        title.setFont(new Font("Segoe UI", Font.BOLD, 24));
-        title.setForeground(PRIMARY);
-        header.add(title, BorderLayout.WEST);
+        search.setColumns(22);
+        search.addActionListener(e -> load());
+        JButton go = UI.secondaryButton("Search");
+        JButton clear = UI.secondaryButton("Clear");
+        go.addActionListener(e -> load());
+        clear.addActionListener(e -> { search.setText(""); load(); });
 
-        JButton backBtn = makeSecondaryButton("← Back");
-        backBtn.addActionListener(e ->
-                mainFrame.switchPanel(new ClerkDashboardPanel(mainFrame, clerk)));
-        header.add(backBtn, BorderLayout.EAST);
-
-        add(header, BorderLayout.NORTH);
-
-        // Filters row
-        JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
-        filters.setOpaque(false);
-
-        trnField = new JTextField(14);
-        trackingField = new JTextField(16);
-
-        JButton searchBtn = makePrimaryButton("Search");
-        JButton resetBtn  = makeSecondaryButton("Reset");
-        JButton refreshBtn = makeSecondaryButton("⟳ Refresh");
-
-        filters.add(new JLabel("TRN:"));
-        filters.add(trnField);
-        filters.add(new JLabel("Tracking #:"));
-        filters.add(trackingField);
-        filters.add(searchBtn);
-        filters.add(resetBtn);
-        filters.add(refreshBtn);
-
-        add(filters, BorderLayout.SOUTH);
-
-        // Tabs
-        JTabbedPane tabs = new JTabbedPane();
-        tabs.setFont(new Font("Segoe UI", Font.BOLD, 14));
-
-        // Unpaid
-        JPanel unpaidPanel = new JPanel(new BorderLayout());
-        unpaidPanel.setOpaque(false);
-
-        unpaidModel = new DefaultTableModel(
-                new String[]{"TRN", "Shipment ID / Tracking #", "Amount (JMD)", "Status"}, 0) {
-            @Override public boolean isCellEditable(int r, int c) { return false; }
-        };
-        unpaidTable = createStyledTable(unpaidModel);
-
-        JScrollPane unpaidScroll = new JScrollPane(unpaidTable);
-        unpaidScroll.setBorder(BorderFactory.createEmptyBorder(8, 0, 8, 0));
-
-        JButton takePaymentBtn = makePrimaryButton("Take Payment");
-        takePaymentBtn.addActionListener(e -> handlePayment());
-
-        JPanel unpaidBottom = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 8));
-        unpaidBottom.setOpaque(false);
-        unpaidBottom.add(takePaymentBtn);
-
-        unpaidPanel.add(unpaidScroll, BorderLayout.CENTER);
-        unpaidPanel.add(unpaidBottom, BorderLayout.SOUTH);
-
-        tabs.addTab("Unpaid", unpaidPanel);
-
-        // History
-        JPanel histPanel = new JPanel(new BorderLayout());
-        histPanel.setOpaque(false);
-
-        historyModel = new DefaultTableModel(
-                new String[]{"TRN", "Shipment ID / Tracking #", "Amount (JMD)", "Method", "Status", "Date/Time", "Action"}, 0) {
-            @Override public boolean isCellEditable(int r, int c) {
-                return c == 6; // Only Action column is clickable
-            }
-        };
-
-        historyTable = createStyledTable(historyModel);
-
-        JScrollPane histScroll = new JScrollPane(historyTable);
-        histScroll.setBorder(BorderFactory.createEmptyBorder(8, 0, 8, 0));
-
-        histPanel.add(histScroll, BorderLayout.CENTER);
-
-        // "View Receipt" button column
-        Action viewReceiptAction = new AbstractAction("View Receipt") {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                int row = Integer.parseInt(e.getActionCommand());
-                String shipmentId = historyModel.getValueAt(row, 1).toString();
-                String trn = historyModel.getValueAt(row, 0).toString();
-                viewReceiptFor(trn, shipmentId);
-            }
-        };
-        new ButtonColumn(historyTable, viewReceiptAction, 6);
-
-        tabs.addTab("History", histPanel);
-
-        add(tabs, BorderLayout.CENTER);
-
-        // Actions
-        searchBtn.addActionListener(e -> {
-            String trn = blankToNull(trnField.getText());
-            String tracking = blankToNull(trackingField.getText());
-            loadUnpaidInvoices(trn, tracking);
-            loadPaymentHistory(trn);
+        JButton take = UI.primaryButton("Take payment");
+        take.addActionListener(e -> takePayment());
+        unpaidTable.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent e) { if (e.getClickCount() == 2) takePayment(); }
         });
 
-        resetBtn.addActionListener(e -> {
-            trnField.setText("");
-            trackingField.setText("");
-            loadUnpaidInvoices(null, null);
-            loadPaymentHistory(null);
-        });
+        JPanel unpaidTab = new JPanel(new BorderLayout(0, 8));
+        unpaidTab.setOpaque(false);
+        unpaidTab.setBorder(new EmptyBorder(10, 0, 0, 0));
+        unpaidTab.add(UI.tableCard(unpaidTable), BorderLayout.CENTER);
+        unpaidTab.add(UI.rowRight(UI.muted("Tip: double-click an invoice to take payment."), take), BorderLayout.SOUTH);
 
-        refreshBtn.addActionListener(e -> {
-            shipmentController.reload(); // sync in-memory list
-            loadUnpaidInvoices(blankToNull(trnField.getText()), blankToNull(trackingField.getText()));
-            loadPaymentHistory(blankToNull(trnField.getText()));
-        });
+        new ButtonColumn(paidTable, 6, this::viewReceipt);
+        JPanel paidTab = new JPanel(new BorderLayout());
+        paidTab.setOpaque(false);
+        paidTab.setBorder(new EmptyBorder(10, 0, 0, 0));
+        paidTab.add(UI.tableCard(paidTable));
+
+        JTabbedPane tabs = UI.tabs();
+        tabs.addTab("Unpaid invoices", unpaidTab);
+        tabs.addTab("Payment history", paidTab);
+
+        JPanel content = new JPanel(new BorderLayout(0, 6));
+        content.setOpaque(false);
+        content.add(UI.toolbar(new JComponent[]{search, go, clear}), BorderLayout.NORTH);
+        content.add(tabs, BorderLayout.CENTER);
+
+        add(UI.page(UI.header("Take Payments", "Cash, card or store credit at the counter.", refresh), content));
+        load();
     }
 
-    private JTable createStyledTable(DefaultTableModel model) {
-        JTable t = new JTable(model);
-        t.setRowHeight(26);
-        t.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        t.setGridColor(new Color(232, 235, 238));
-        t.setShowVerticalLines(false);
-        t.setSelectionBackground(PRIMARY);
-        t.setSelectionForeground(Color.WHITE);
-
-        JTableHeader th = t.getTableHeader();
-        th.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        th.setBackground(FIELD_BG);
-        th.setBorder(BorderFactory.createLineBorder(BORDER));
-        th.setReorderingAllowed(false);
-        th.setResizingAllowed(false);
-
-        return t;
+    private boolean matches(Payment p, Shipment s, String q) {
+        if (q.isEmpty()) return true;
+        return Format.safe(p.getCustomerTrn()).contains(q)
+                || (s != null && (s.getCustomerName().toLowerCase().contains(q)
+                                  || Format.safe(s.getTrackingNumber()).toLowerCase().contains(q)))
+                || Format.safe(p.getShipmentId()).equals(q);
     }
 
-    private JButton makePrimaryButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        b.setBackground(PRIMARY);
-        b.setForeground(Color.WHITE);
-        b.setFocusPainted(false);
-        b.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setUI(new javax.swing.plaf.basic.BasicButtonUI());
-        return b;
-    }
+    private void load() {
+        shipments.clear();
+        for (Shipment s : frame.getShipmentController().getAllShipments()) {
+            shipments.put(String.valueOf(s.getShipmentId()), s);
+        }
+        String q = search.getText().trim().toLowerCase();
 
-    private JButton makeSecondaryButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.PLAIN, 14));
-        b.setBackground(new Color(230, 240, 240));
-        b.setForeground(new Color(30, 50, 60));
-        b.setFocusPainted(false);
-        b.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setUI(new javax.swing.plaf.basic.BasicButtonUI());
-        return b;
-    }
-
-    private String blankToNull(String s) {
-        return (s == null || s.trim().isEmpty()) ? null : s.trim();
-    }
-
-    // ---------------- Data loaders (DB-BASED) ----------------
-    private void loadUnpaidInvoices(String filterTrn, String filterTracking) {
         unpaidModel.setRowCount(0);
-
-        List<Payment> payments = paymentDAO.findAll();
-
-        List<Payment> filtered = payments.stream()
-                .filter(p -> "Unpaid".equalsIgnoreCase(p.getStatus()))
-                .filter(p -> filterTrn == null || filterTrn.equalsIgnoreCase(p.getCustomerTrn()))
-                .filter(p -> {
-                    if (filterTracking == null) return true;
-                    String sid = p.getShipmentId();
-                    return sid != null && sid.equalsIgnoreCase(filterTracking);
-                })
-                .collect(Collectors.toList());
-
-        if (filtered.isEmpty()) {
-            unpaidModel.addRow(new Object[]{"—", "—", "—", "No Pending Payments"});
-            return;
-        }
-
-        for (Payment p : filtered) {
-            unpaidModel.addRow(new Object[]{
-                    safe(p.getCustomerTrn()),
-                    safe(p.getShipmentId()),
-                    String.format("%.2f", p.getAmount()),
-                    p.getStatus()
-            });
+        unpaidRows.clear();
+        paidModel.setRowCount(0);
+        paidRows.clear();
+        for (Payment p : frame.getPaymentController().getAllPayments()) {
+            Shipment s = shipments.get(p.getShipmentId());
+            if (!matches(p, s, q)) continue;
+            String name = s == null ? "—" : s.getCustomerName();
+            if (p.isUnpaid()) {
+                unpaidRows.add(p);
+                unpaidModel.addRow(new Object[]{inv(p), name, p.getCustomerTrn(), p.getShipmentId(),
+                        s == null ? "—" : s.getTrackingNumber(), Format.money(p.getAmount()), Format.dateTime(p.getDateTime())});
+            } else if (p.isPaid()) {
+                paidRows.add(p);
+                paidModel.addRow(new Object[]{"RCPT-" + String.format("%05d", p.getPaymentId()), name, p.getCustomerTrn(),
+                        p.getShipmentId(), Format.money(p.getAmount()), p.getMethod(), "Receipt"});
+            }
         }
     }
 
-    private void loadPaymentHistory(String filterTrn) {
-        historyModel.setRowCount(0);
+    private static String inv(Payment p) { return "INV-" + String.format("%05d", p.getPaymentId()); }
 
-        List<Payment> payments = paymentDAO.findAll();
+    private void takePayment() {
+        int i = UI.selectedModelRow(unpaidTable);
+        if (i < 0) { UI.warn(this, "Select an unpaid invoice first."); return; }
+        Payment inv = unpaidRows.get(i);
+        Shipment s = shipments.get(inv.getShipmentId());
+        Customer c = (s != null && s.getCustomer() != null) ? frame.getCustomerController().refresh(s.getCustomer()) : null;
 
-        List<Payment> filtered = payments.stream()
-                .filter(p -> "Completed".equalsIgnoreCase(p.getStatus()))
-                .filter(p -> filterTrn == null || filterTrn.equalsIgnoreCase(p.getCustomerTrn()))
-                .collect(Collectors.toList());
-
-        if (filtered.isEmpty()) {
-            historyModel.addRow(new Object[]{"—", "—", "—", "—", "—", "No Payment History", ""});
-            return;
-        }
-
-        for (Payment p : filtered) {
-            historyModel.addRow(new Object[]{
-                    safe(p.getCustomerTrn()),
-                    safe(p.getShipmentId()),
-                    String.format("%.2f", p.getAmount()),
-                    safe(p.getMethod()),
-                    p.getStatus(),
-                    p.getFormattedDate(),
-                    "View Receipt"
-            });
-        }
-    }
-
-    // ---------------- Payment flow ----------------
-    private void handlePayment() {
-        int row = unpaidTable.getSelectedRow();
-        if (row == -1) {
-            JOptionPane.showMessageDialog(this, "Select an invoice first.", "No Selection", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        Object trnVal = unpaidModel.getValueAt(row, 0);
-        Object shipVal = unpaidModel.getValueAt(row, 1);
-        Object amtVal = unpaidModel.getValueAt(row, 2);
-
-        if (trnVal == null || "—".equals(trnVal) || shipVal == null || "—".equals(shipVal)) {
-            JOptionPane.showMessageDialog(this, "No valid unpaid invoice on this row.", "Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        String trn = String.valueOf(trnVal);
-        String shipmentId = String.valueOf(shipVal);
-
-        double amount;
-        try {
-            amount = Double.parseDouble(String.valueOf(amtVal).replace(",", "").replace("$", ""));
-        } catch (NumberFormatException ex) {
-            JOptionPane.showMessageDialog(this, "Invalid invoice amount.", "Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        // Confirm
-        int confirm = JOptionPane.showConfirmDialog(
-                this,
-                "Take payment of $" + String.format("%.2f", amount) + " for shipment " + shipmentId + " (TRN " + trn + ")?",
-                "Confirm Payment", JOptionPane.YES_NO_OPTION
-        );
-        if (confirm != JOptionPane.YES_OPTION) return;
-
-        // Choose method
-        String[] methods = {"Cash", "Card"};
-        String method = (String) JOptionPane.showInputDialog(
-                this, "Choose payment method:", "Payment Method",
-                JOptionPane.PLAIN_MESSAGE, null, methods, "Cash");
+        String method = PaymentDialog.ask(this, inv, s, c == null ? -1 : c.getCreditBalance(), true);
         if (method == null) return;
 
-        // If card, fake tap/insert+PIN
-        if ("Card".equalsIgnoreCase(method)) {
-            int choice = JOptionPane.showOptionDialog(
-                    this, "Tap or Insert card?", "Card Type",
-                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
-                    null, new Object[]{"Tap", "Insert"}, "Tap");
-            if (choice == JOptionPane.CLOSED_OPTION) return;
+        String err = (PaymentDialog.CREDIT.equals(method) && c != null)
+                ? frame.getPaymentController().payWithCredit(c, inv)
+                : frame.getPaymentController().payInvoice(inv, method);
+        if (err != null) { UI.warn(this, err); load(); return; }
 
-            if (choice == 1) {
-                JPasswordField pinField = new JPasswordField(4);
-                pinField.setEchoChar('•');
-                ((javax.swing.text.AbstractDocument) pinField.getDocument())
-                        .setDocumentFilter(new javax.swing.text.DocumentFilter() {
-                            @Override
-                            public void insertString(FilterBypass fb, int o, String s, javax.swing.text.AttributeSet a)
-                                    throws javax.swing.text.BadLocationException {
-                                if (s == null) return;
-                                String n = fb.getDocument().getText(0, fb.getDocument().getLength()) + s;
-                                if (n.matches("\\d{0,4}")) super.insertString(fb, o, s, a);
-                            }
-                            @Override
-                            public void replace(FilterBypass fb, int o, int l, String s, javax.swing.text.AttributeSet a)
-                                    throws javax.swing.text.BadLocationException {
-                                if (s == null) return;
-                                String cur = fb.getDocument().getText(0, fb.getDocument().getLength());
-                                String n = cur.substring(0, o) + s + cur.substring(o + l);
-                                if (n.matches("\\d{0,4}")) super.replace(fb, o, l, s, a);
-                            }
-                        });
-
-                int r = JOptionPane.showConfirmDialog(this, pinField, "Enter 4-Digit PIN",
-                        JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-                if (r != JOptionPane.OK_OPTION) return;
-
-                String pin = new String(pinField.getPassword());
-                if (!pin.matches("\\d{4}")) {
-                    JOptionPane.showMessageDialog(this, "PIN must be 4 digits.", "Invalid PIN", JOptionPane.ERROR_MESSAGE);
-                    return;
-                }
-                JOptionPane.showMessageDialog(this, "PIN accepted. Processing…", "Processing",
-                        JOptionPane.INFORMATION_MESSAGE);
-            } else {
-                JOptionPane.showMessageDialog(this, "Card tapped successfully.", "Authorized",
-                        JOptionPane.INFORMATION_MESSAGE);
-            }
+        Payment paid = frame.getPaymentController().findPayment(inv.getPaymentId());
+        Shipment fresh = frame.getPaymentController().findShipmentFor(inv);
+        if (fresh != null && paid != null) {
+            DocumentViewer.show(this, "Payment recorded – receipt",
+                    frame.getPaymentController().getReceiptText(fresh, paid), "Receipt_" + fresh.getTrackingNumber() + ".txt");
+        } else {
+            UI.info(this, "Payment recorded.");
         }
-
-        // Resolve the customer object by TRN (for PaymentController API)
-        Customer customer = FileManager.loadCustomers().stream()
-                .filter(c -> Objects.equals(trn, c.getTrn()))
-                .findFirst()
-                .orElse(null);
-
-        if (customer == null) {
-            Shipment s = shipmentController.findShipmentByTracking(shipmentId);
-            if (s != null && s.getCustomer() != null &&
-                    trn.equalsIgnoreCase(s.getCustomer().getTrn())) {
-                customer = s.getCustomer();
-            }
-        }
-
-        if (customer == null) {
-            JOptionPane.showMessageDialog(this,
-                    "Could not find customer with TRN " + trn + ". Payment not processed.",
-                    "Customer Missing", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        // Process payment (this updates file + DB + receipt)
-        paymentController.processPayment(customer, shipmentId, amount, method);
-
-        // Refresh tables
-        shipmentController.reload();
-        loadUnpaidInvoices(blankToNull(trnField.getText()), blankToNull(trackingField.getText()));
-        loadPaymentHistory(blankToNull(trnField.getText()));
-
-        JOptionPane.showMessageDialog(this,
-                "Payment recorded via " + method + ".", "Payment Complete",
-                JOptionPane.INFORMATION_MESSAGE);
+        load();
     }
 
-    private String safe(String s) { return s == null ? "" : s; }
-
-    // ---------------- View receipt using DB payment ----------------
-    private void viewReceiptFor(String trn, String shipmentId) {
-        Customer customer = FileManager.loadCustomers().stream()
-                .filter(c -> trn.equalsIgnoreCase(c.getTrn()))
-                .findFirst()
-                .orElse(null);
-
-        Shipment shipment = FileManager.loadShipments().stream()
-                .filter(s -> String.valueOf(s.getShipmentId()).equalsIgnoreCase(shipmentId)
-                        || (s.getTrackingNumber() != null && s.getTrackingNumber().equalsIgnoreCase(shipmentId)))
-                .findFirst()
-                .orElse(null);
-
-        Payment payment = paymentDAO.findByShipment(shipmentId).stream()
-                .filter(p -> trn.equalsIgnoreCase(p.getCustomerTrn()))
-                .findFirst()
-                .orElse(null);
-
-        if (customer == null || shipment == null || payment == null) {
-            JOptionPane.showMessageDialog(this,
-                    "Receipt data incomplete or missing.",
-                    "Not Found",
-                    JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        String receiptText = ReceiptGenerator.getOrGenerateReceipt(customer, shipment, payment);
-
-        JTextArea textArea = new JTextArea(receiptText);
-        textArea.setEditable(false);
-        textArea.setFont(new Font("Consolas", Font.PLAIN, 13));
-        textArea.setCaretPosition(0);
-
-        JScrollPane scrollPane = new JScrollPane(textArea);
-        scrollPane.setPreferredSize(new Dimension(600, 500));
-
-        JOptionPane.showMessageDialog(this, scrollPane,
-                "Receipt for Shipment " + shipmentId, JOptionPane.INFORMATION_MESSAGE);
+    private void viewReceipt(int row) {
+        Payment p = paidRows.get(row);
+        Shipment s = shipments.get(p.getShipmentId());
+        if (s == null) { UI.warn(this, "The shipment for this payment could not be found."); return; }
+        DocumentViewer.show(this, "Receipt – " + s.getTrackingNumber(), frame.getPaymentController().getReceiptText(s, p),
+                "Receipt_" + s.getTrackingNumber() + ".txt");
     }
 }

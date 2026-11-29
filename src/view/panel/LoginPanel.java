@@ -1,486 +1,274 @@
 package view.panel;
 
-import javax.swing.*;
-import java.awt.*;
-import java.awt.event.*;
-
-import controller.*;
+import controller.UserController;
 import model.*;
+import network.SmartShipClient;
 import view.SmartShipMainFrame;
-import java.io.*;
-import java.net.Socket;
+import view.util.ChangePasswordDialog;
+import view.util.Theme;
+import view.util.UI;
 
-/*
- * LoginPanel 
- * ---------------
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import java.awt.*;
+
+/**
+ * LoginPanel
+ * ----------
+ * One login screen for every role. Customers use their TRN or full name;
+ * staff use their username or ID; drivers use their licence number.
+ *
+ * Login goes through SmartShipServer when it is running, otherwise straight
+ * to the database. It runs in the background (SwingWorker) so the window
+ * doesn't freeze while the password is checked.
  */
 public class LoginPanel extends JPanel {
 
-    private JTextField usernameField;
-    private JPasswordField passwordField;
-    private JButton loginButton, signupButton, clearButton;
-    private JLabel messageLabel;
+    private final SmartShipMainFrame frame;
+    private final JTextField idField = UI.field("TRN, username or licence #");
+    private final JPasswordField pwField = UI.passwordField("Password");
+    private final JButton loginBtn = UI.primaryButton("Log in");
+    private final JLabel message = new JLabel(" ");
+    private final JLabel serverStatus = UI.muted("Checking server…");
 
-    // Networking
-    private Socket socket;
-    private ObjectOutputStream out;
-    private ObjectInputStream in;
+    public LoginPanel(SmartShipMainFrame frame) {
+        this.frame = frame;
+        setLayout(new GridLayout(1, 2));
+        add(buildBrandSide());
+        add(buildFormSide());
+        checkServer();
+    }
 
-    private final SmartShipMainFrame mainFrame;
-    private final UserController userController;
-    private final CustomerController customerController;
+    // ---------------- Left: brand ----------------
+    private JComponent buildBrandSide() {
+        JPanel side = new view.util.LoginArt(new GridBagLayout());
+        JPanel text = new JPanel();
+        text.setOpaque(false);
+        text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
 
-    // Theme colors
-    private static final Color PRIMARY          = new Color(14, 107, 74);
-    private static final Color ACCENT           = new Color(14, 107, 74);
-    private static final Color GRADIENT_TOP     = new Color(230, 250, 240);
-    private static final Color GRADIENT_BOTTOM  = new Color(205, 245, 225);
-    private static final Font  PLACEHOLDER_FONT = new Font("Segoe UI Light", Font.ITALIC, 13);
-
-    // ----------------------------------------------------
-    // Constructors
-    // ----------------------------------------------------
-    public LoginPanel(SmartShipMainFrame mainFrame,
-                      UserController userController,
-                      CustomerController customerController) {
-        this.mainFrame = mainFrame;
-        this.userController = userController;
-        this.customerController = customerController;
-
-        // connect to the server
-        try {
-            socket = new Socket("127.0.0.1", 8040);   
-            out = new ObjectOutputStream(socket.getOutputStream());
-            out.flush();
-            in  = new ObjectInputStream(socket.getInputStream());
-            System.out.println("[Client] Connected to SmartShip server.");
-        } catch (IOException e) {
-            e.printStackTrace();
+        JLabel title = new JLabel("<html>Ship smarter<br>across Jamaica.</html>");
+        title.setFont(Theme.bold(34));
+        title.setForeground(Color.WHITE);
+        text.add(title);
+        text.add(Box.createVerticalStrut(18));
+        for (String line : new String[]{
+                "Create shipments and get an instant quote",
+                "Track every package from warehouse to door",
+                "Pay invoices online or with store credit",
+                "Get help fast through support tickets"}) {
+            JLabel l = new JLabel(line, view.util.Icons.get("checkCircle", 18, new Color(255, 255, 255, 220)), SwingConstants.LEFT);
+            l.setIconTextGap(10);
+            l.setFont(Theme.regular(15));
+            l.setForeground(new Color(255, 255, 255, 215));
+            l.setBorder(new EmptyBorder(5, 0, 5, 0));
+            text.add(l);
         }
-
-        setLayout(new GridBagLayout());
-        setOpaque(false);
-
-        initializeComponents();
-        buildLayout();
-        registerListeners();
+        // heading sits top-left over the night sky; the scene shows underneath
+        GridBagConstraints gc = new GridBagConstraints();
+        gc.anchor = GridBagConstraints.NORTHWEST;
+        gc.weightx = 1;
+        gc.weighty = 1;
+        gc.insets = new Insets(70, 64, 0, 40);
+        side.add(text, gc);
+        return side;
     }
 
-   
-    public LoginPanel(SmartShipMainFrame mainFrame, UserController userController) {
-        this(mainFrame, userController, mainFrame.getCustomerController());
+    // ---------------- Right: form ----------------
+    private JComponent buildFormSide() {
+        JPanel side = new JPanel(new GridBagLayout());
+        side.setBackground(Theme.CARD);
+
+        JPanel form = new JPanel();
+        form.setOpaque(false);
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+        form.setPreferredSize(new Dimension(360, 470));
+
+        Image logo = SmartShipMainFrame.loadImage("/image/SmartShipJA.png");
+        JLabel logoLabel = logo != null
+                ? new JLabel(new ImageIcon(tint(logo.getScaledInstance(260, 78, Image.SCALE_SMOOTH))))
+                : new JLabel("SmartShip Jamaica");
+        logoLabel.setFont(Theme.bold(26));
+        logoLabel.setForeground(Theme.PRIMARY);
+        form.add(left(logoLabel));
+        form.add(Box.createVerticalStrut(22));
+
+        JLabel welcome = new JLabel("Welcome back");
+        welcome.setFont(Theme.bold(22));
+        welcome.setForeground(Theme.TEXT);
+        form.add(left(welcome));
+        form.add(left(UI.muted("Log in to manage your shipments.")));
+        form.add(Box.createVerticalStrut(20));
+
+        form.add(left(UI.label("Username / TRN / Licence #")));
+        form.add(Box.createVerticalStrut(5));
+        form.add(stretch(idField));
+        form.add(Box.createVerticalStrut(12));
+        JPanel pwRow = new JPanel(new BorderLayout());
+        pwRow.setOpaque(false);
+        pwRow.add(UI.label("Password"), BorderLayout.WEST);
+        JButton forgot = linkButton("Forgot password?");
+        forgot.addActionListener(e -> forgotPassword());
+        pwRow.add(forgot, BorderLayout.EAST);
+        pwRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, pwRow.getPreferredSize().height));
+        form.add(left(pwRow));
+        form.add(Box.createVerticalStrut(5));
+        form.add(stretch(pwField));
+        form.add(Box.createVerticalStrut(10));
+
+        message.setFont(Theme.regular(13));
+        form.add(left(message));
+        form.add(Box.createVerticalStrut(10));
+
+        form.add(stretch(loginBtn));
+        form.add(Box.createVerticalStrut(10));
+
+        JPanel signupRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        signupRow.setOpaque(false);
+        signupRow.add(UI.muted("New customer?  "));
+        JButton signup = linkButton("Create an account");
+        signupRow.add(signup);
+        form.add(left(signupRow));
+
+        form.add(Box.createVerticalStrut(24));
+        form.add(left(serverStatus));
+
+        side.add(form);
+
+        loginBtn.addActionListener(e -> doLogin());
+        pwField.addActionListener(e -> doLogin());
+        idField.addActionListener(e -> pwField.requestFocusInWindow());
+        signup.addActionListener(e -> frame.switchPanel(new CustomerSignupPanel(frame)));
+        return side;
     }
 
-    public LoginPanel(SmartShipMainFrame mainFrame,
-                      UserController userController,
-                      ShipmentController shipmentController,
-                      PaymentController paymentController) {
-        this(mainFrame, userController, mainFrame.getCustomerController());
-    }
-
-    // ----------------------------------------------------
-    // Background
-    // ----------------------------------------------------
-    @Override
-    protected void paintComponent(Graphics g) {
-        super.paintComponent(g);
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setPaint(new GradientPaint(0, 0, GRADIENT_TOP, 0, getHeight(), GRADIENT_BOTTOM));
-        g2.fillRect(0, 0, getWidth(), getHeight());
-        g2.dispose();
-    }
-
-    // ----------------------------------------------------
-    // UI setup
-    // ----------------------------------------------------
-    private void initializeComponents() {
-        usernameField = createTextField("Enter your username or TRN");
-        passwordField = createPasswordField("Enter your password");
-
-        loginButton  = createButton("Login", PRIMARY, Color.WHITE);
-        signupButton = createButton("Sign Up", ACCENT, Color.WHITE);
-        clearButton  = createOutlinedButton("Clear", PRIMARY);
-
-        messageLabel = new JLabel(" ", JLabel.CENTER);
-        messageLabel.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-    }
-
-    private void buildLayout() {
-        JPanel card = new JPanel(new GridBagLayout()) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                super.paintComponent(g);
-                Graphics2D g2d = (Graphics2D) g.create();
-
-                g2d.setColor(new Color(0, 0, 0, 30));
-                g2d.fillRoundRect(5, 5, getWidth() - 10, getHeight() - 10, 25, 25);
-
-                g2d.setColor(Color.WHITE);
-                g2d.fillRoundRect(0, 0, getWidth() - 10, getHeight() - 10, 25, 25);
-
-                g2d.dispose();
+    /**
+     * Re-colours the logo to the current palette, keeping its shape. Works whether the
+     * picture has a white or a transparent background: dark pixels become the brand
+     * colour, white pixels become see-through.
+     */
+    private static Image tint(Image src) {
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(260, 78, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.drawImage(new ImageIcon(src).getImage(), 0, 0, null);
+        g.dispose();
+        Color brand = Theme.isDark() ? Theme.TEXT : Theme.PRIMARY_DARK;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                int argb = img.getRGB(x, y);
+                int a = argb >>> 24, r = (argb >> 16) & 255, gr = (argb >> 8) & 255, b = argb & 255;
+                double ink = 1 - (0.299 * r + 0.587 * gr + 0.114 * b) / 255.0;   // 0 = white, 1 = black
+                int alpha = (int) Math.round(a * Math.min(1, ink * 1.6));
+                img.setRGB(x, y, (alpha << 24) | (brand.getRGB() & 0xFFFFFF));
             }
-        };
-
-        card.setPreferredSize(new Dimension(510, 460));
-        card.setOpaque(false);
-        card.setBorder(BorderFactory.createEmptyBorder(30, 40, 30, 40));
-
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(10, 10, 10, 10);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        gbc.gridwidth = 2;
-
-
-        ImageIcon rawLogo = new ImageIcon("src/image/SmartShipJA.png");
-        Image scaledImage = rawLogo.getImage().getScaledInstance(310, 90, Image.SCALE_SMOOTH);
-        ImageIcon logo = new ImageIcon(scaledImage);
-
-        JLabel logoLabel = new JLabel(logo);
-        logoLabel.setHorizontalAlignment(JLabel.CENTER);
-        card.add(logoLabel, gbc);
-
-        gbc.gridy++;
-        JLabel title = new JLabel("___________________________________", JLabel.CENTER);
-        title.setFont(new Font("Segoe UI Semibold", Font.BOLD, 22));
-        title.setForeground(PRIMARY);
-        card.add(title, gbc);
-
-        gbc.gridy++;
-        card.add(messageLabel, gbc);
-
-        
-        gbc.gridwidth = 1;
-        gbc.gridy++;
-        gbc.gridx = 0;
-        JLabel userLabel = new JLabel("Username or TRN:");
-        userLabel.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        card.add(userLabel, gbc);
-
-        gbc.gridx = 1;
-        card.add(usernameField, gbc);
-
-        gbc.gridy++;
-        gbc.gridx = 0;
-        JLabel passLabel = new JLabel("Password:");
-        passLabel.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        card.add(passLabel, gbc);
-
-        gbc.gridx = 1;
-        card.add(passwordField, gbc);
-
-        
-        gbc.gridy++;
-        gbc.gridx = 0;
-        gbc.gridwidth = 2;
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.CENTER, 18, 8));
-        buttons.setOpaque(false);
-        buttons.add(loginButton);
-        buttons.add(clearButton);
-        buttons.add(signupButton);
-        card.add(buttons, gbc);
-
-        add(card);
+        }
+        return img;
     }
 
-    // ----------------------------------------------------
-    // Styled components
-    // ----------------------------------------------------
-    private JButton createButton(String text, Color bg, Color fg) {
+    private static JComponent left(JComponent c) {
+        c.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return c;
+    }
+
+    private static JComponent stretch(JComponent c) {
+        c.setAlignmentX(Component.LEFT_ALIGNMENT);
+        c.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        c.setPreferredSize(new Dimension(360, 40));
+        return c;
+    }
+
+    private static JButton linkButton(String text) {
         JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        b.setBackground(bg);
-        b.setForeground(fg);
-        b.setFocusPainted(false);
+        b.setFont(Theme.bold(12));
+        b.setForeground(Theme.PRIMARY);
+        b.setBorder(BorderFactory.createEmptyBorder());
         b.setContentAreaFilled(false);
-        b.setOpaque(true);
-        b.setBorder(BorderFactory.createEmptyBorder(8, 20, 8, 20));
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setPreferredSize(new Dimension(95, 35));
-
-        b.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseEntered(MouseEvent e) { b.setBackground(bg.brighter()); }
-            @Override
-            public void mouseExited (MouseEvent e) { b.setBackground(bg); }
-        });
-
-        return b;
-    }
-
-    private JButton createOutlinedButton(String text, Color outline) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        b.setForeground(outline);
         b.setFocusPainted(false);
-        b.setContentAreaFilled(false);
-        b.setOpaque(true);
-        b.setBackground(Color.WHITE);
-        b.setBorder(BorderFactory.createLineBorder(outline, 1, true));
-        b.setPreferredSize(new Dimension(95, 35));
         b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-
-        b.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseEntered(MouseEvent e) { b.setBackground(new Color(245, 245, 245)); }
-            @Override
-            public void mouseExited (MouseEvent e) { b.setBackground(Color.WHITE); }
-        });
-
         return b;
-    }
-
-    private JTextField createTextField(String placeholder) {
-        JTextField field = new JTextField(20) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                super.paintComponent(g);
-                if (getText().isEmpty() && !isFocusOwner()) {
-                    Graphics2D g2 = (Graphics2D) g.create();
-                    g2.setFont(PLACEHOLDER_FONT);
-                    g2.setColor(new Color(150, 150, 150));
-                    FontMetrics fm = g2.getFontMetrics();
-                    int y = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
-                    g2.drawString(placeholder, 10, y);
-                    g2.dispose();
-                }
-            }
-        };
-        styleInputField(field);
-        return field;
-    }
-
-    private JPasswordField createPasswordField(String placeholder) {
-        JPasswordField field = new JPasswordField(20) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                super.paintComponent(g);
-                if (getPassword().length == 0 && !isFocusOwner()) {
-                    Graphics2D g2 = (Graphics2D) g.create();
-                    g2.setFont(PLACEHOLDER_FONT);
-                    g2.setColor(new Color(150, 150, 150));
-                    FontMetrics fm = g2.getFontMetrics();
-                    int y = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
-                    g2.drawString(placeholder, 10, y);
-                    g2.dispose();
-                }
-            }
-        };
-        styleInputField(field);
-        return field;
-    }
-
-    private void styleInputField(JTextField field) {
-        field.setFont(new Font("Segoe UI", Font.PLAIN, 14));
-        field.setForeground(Color.BLACK);
-        field.setBackground(Color.WHITE);
-        field.setCaretColor(new Color(40, 120, 80));
-        field.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(200, 200, 200), 1, true),
-                BorderFactory.createEmptyBorder(8, 10, 8, 10)
-        ));
-        field.setOpaque(true);
-
-        field.addFocusListener(new FocusAdapter() {
-            @Override
-            public void focusGained(FocusEvent e) { field.repaint(); }
-            @Override
-            public void focusLost  (FocusEvent e) { field.repaint(); }
-        });
-    }
-
-    // ----------------------------------------------------
-    // Logic
-    // ----------------------------------------------------
-    private void registerListeners() {
-        loginButton.addActionListener(e -> handleLogin());
-        clearButton.addActionListener(e -> clearFields());
-        signupButton.addActionListener(e ->
-                mainFrame.switchPanel(new CustomerSignupPanel(mainFrame, userController, customerController))
-        );
-        passwordField.addActionListener(e -> handleLogin());
-    }
-
-    private void handleLogin() {
-        String identifier = usernameField.getText().trim();
-        String password   = new String(passwordField.getPassword()).trim();
-
-        if (identifier.isEmpty() || password.isEmpty()) {
-            showMessage("Please enter valid credentials.", Color.RED);
-            return;
-        }
-
-        Object user = requestLoginFromServer(identifier, password);
-
-        // ================= CUSTOMER =================
-        if (user instanceof Customer c) {
-
-            boolean missingAddress =
-                    c.getAddress() == null ||
-                    c.getAddress().trim().isEmpty();
-
-            if (missingAddress) {
-      
-                showMessage(
-                        "Welcome, " + c.getUsername() + "! Please complete your address.",
-                        new Color(255, 140, 0)
-                );
-
-                new Timer(700, e -> mainFrame.switchPanel(
-                        new CustomerProfilePanel(
-                                mainFrame,
-                                c,
-                                mainFrame.getCustomerController(),
-                                CustomerProfilePanel.Tab.ADDRESS,
-                                true
-                        )
-                )) {{
-                    setRepeats(false);
-                    start();
-                }};
-            } else {
-          
-                showMessage("Welcome, " + c.getUsername() + "!", new Color(0, 128, 0));
-                new Timer(700, e -> mainFrame.switchPanel(
-                        new CustomerDashboardPanel(mainFrame, c)
-                )) {{
-                    setRepeats(false);
-                    start();
-                }};
-            }
-            return;
-        }
-
-        // ================= CLERK =================
-        if (user instanceof Clerk clerk) {
-            showMessage("Welcome back, Clerk " + clerk.getName() + "!", new Color(0, 128, 0));
-            new Timer(700, e -> mainFrame.switchPanel(
-                    new ClerkDashboardPanel(mainFrame, clerk)
-            )) {{
-                setRepeats(false);
-                start();
-            }};
-            return;
-        }
-
-        // ================= MANAGER =================
-        if (user instanceof Manager m) {
-            showMessage("Welcome, Manager " + m.getName() + "!", new Color(0, 128, 0));
-            new Timer(700, e -> mainFrame.switchPanel(
-                    new ManagerDashboardPanel(mainFrame, m)
-            )) {{
-                setRepeats(false);
-                start();
-            }};
-            return;
-        }
-
-        // ================= DRIVER via UserController =================
-        if (user instanceof Driver dFromUserController) {
-            handleDriverLogin(dFromUserController, password);
-            return;
-        }
-
-        // ================= DRIVER fallback via DriverController =================
-        DriverController driverController = mainFrame.getDriverController();
-
-        for (Driver d : driverController.getAllDrivers()) {
-            if (d.getUsername().equalsIgnoreCase(identifier)
-                    && d.getPassword().equals(password)) {
-                handleDriverLogin(d, password);
-                return;
-            }
-        }
-
-        // ================= FAIL =================
-        showMessage("Invalid credentials. Try again.", Color.RED);
-    }
-
-    private void handleDriverLogin(Driver d, String passwordUsed) {
-        boolean usingDefault =
-                "driver123".equals(passwordUsed) ||
-                passwordUsed.equalsIgnoreCase(d.getLicenseNumber());
-
-        if (usingDefault) {
-            showMessage(
-                    "Welcome " + d.getFullName()
-                            + " — please change your default password.",
-                    new Color(255, 140, 0)
-            );
-        } else {
-            showMessage("Welcome, Driver " + d.getFullName() + "!", new Color(0, 128, 0));
-        }
-
-        boolean forcePasswordChange = usingDefault;
-
-        new Timer(700, e -> mainFrame.switchPanel(
-                new DriverDashboardPanel(mainFrame, d)
-        )) {{
-            setRepeats(false);
-            start();
-        }};
-    }
-
-    private void clearFields() {
-        usernameField.setText("");
-        passwordField.setText("");
-        showMessage(" ", Color.BLACK);
-        usernameField.repaint();
-        passwordField.repaint();
     }
 
     private void showMessage(String text, Color color) {
-        messageLabel.setText(text);
-        messageLabel.setForeground(color);
+        message.setText(text);
+        message.setForeground(color);
     }
 
-    // ----------------------------------------------------
-    // Networking helper
-    // ----------------------------------------------------
-    private Object requestLoginFromServer(String identifier, String password) {
-        if (socket == null || out == null || in == null) {
-            try {
-                userController.reloadCustomers();
-            } catch (Exception ignored) {}
-            return userController.login(identifier, password);
+    // ---------------- Logic ----------------
+
+    private void checkServer() {
+        new SwingWorker<Boolean, Void>() {
+            @Override protected Boolean doInBackground() { return SmartShipClient.isConnected(); }
+            @Override protected void done() {
+                boolean ok;
+                try { ok = get(); } catch (Exception e) { ok = false; }
+                serverStatus.setText(ok ? "●  Connected to SmartShip server"
+                                        : "●  Server offline – signing in directly to the database");
+                serverStatus.setForeground(ok ? Theme.SUCCESS : Theme.TEXT_MUTED);
+            }
+        }.execute();
+    }
+
+    private void doLogin() {
+        String id = idField.getText().trim();
+        String pw = new String(pwField.getPassword());
+        if (id.isEmpty() || pw.isEmpty()) {
+            showMessage("Please enter your username / TRN and password.", Theme.DANGER);
+            return;
+        }
+        loginBtn.setEnabled(false);
+        loginBtn.setText("Signing in…");
+        showMessage(" ", Theme.TEXT);
+
+        UserController users = frame.getUserController();
+        new SwingWorker<UserController.LoginResult, Void>() {
+            @Override protected UserController.LoginResult doInBackground() {
+                return SmartShipClient.login(id, pw, users);
+            }
+            @Override protected void done() {
+                loginBtn.setEnabled(true);
+                loginBtn.setText("Log in");
+                UserController.LoginResult r;
+                try { r = get(); } catch (Exception e) { r = new UserController.LoginResult(null, e.getMessage()); }
+                if (!r.ok()) {
+                    showMessage(r.message(), Theme.DANGER);
+                    pwField.setText("");
+                    return;
+                }
+                openFor(r.user());
+            }
+        }.execute();
+    }
+
+    /**
+     * "Forgot password?": a one-time code by e-mail or text. A correct code signs the
+     * customer in, and they must choose a new password before doing anything else.
+     */
+    private void forgotPassword() {
+        controller.PasswordResetController resets = frame.getPasswordResetController();
+        Customer c = ForgotPasswordDialog.show(this, resets);
+        if (c == null) return;
+        frame.goHome(c);
+        SwingUtilities.invokeLater(() -> {
+            if (!ChangePasswordDialog.chooseNew(frame, nw -> resets.setNewPassword(c, nw))) frame.logout();
+        });
+    }
+
+    private void openFor(Object user) {
+        // Customers must have an address before they can ship anything
+        frame.goHome(user);     // opens the address form first if a customer has no address yet
+        if (user instanceof Customer c && !c.hasAddress()) {
+            UI.info(frame, "Welcome, " + c.getUsername() + "! Please add your address to finish setting up your account.");
+            return;
         }
 
-        try {
-            out.writeUTF("LOGIN");
-            out.writeUTF(identifier);
-            out.writeUTF(password);
-            out.flush();
-
-   
-            boolean success = in.readBoolean();
-            if (!success) {
+        // Staff and drivers given a default password must choose their own
+        UserController users = frame.getUserController();
+        if (users.usesDefaultPassword(user)) {
+            SwingUtilities.invokeLater(() -> ChangePasswordDialog.show(frame, true, (cur, nw) -> {
+                if (user instanceof Clerk c)   return users.changeClerkPassword(c, cur, nw);
+                if (user instanceof Manager m) return users.changeManagerPassword(m, cur, nw);
+                if (user instanceof Driver d)  return frame.getDriverController().changePassword(d, cur, nw);
                 return null;
-            }
-
-            String role = in.readUTF();
-
-            switch (role) {
-                case "CUSTOMER":
-                    return (Customer) in.readObject();
-                case "CLERK":
-                    return (Clerk) in.readObject();
-                case "MANAGER":
-                    return (Manager) in.readObject();
-                case "DRIVER":
-                    return (Driver) in.readObject();
-                default:
-                    return null;
-            }
-
-        } catch (Exception e) {
-            e.printStackTrace();
-            try {
-                userController.reloadCustomers();
-            } catch (Exception ignored) {}
-            return userController.login(identifier, password);
+            }));
         }
     }
 }

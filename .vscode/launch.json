@@ -1,0 +1,28 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "name": "1. SmartShip Server",
+      "request": "launch",
+      "mainClass": "network.SmartShipServer",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "type": "java",
+      "name": "2. SmartShip App",
+      "request": "launch",
+      "mainClass": "view.SmartShipMainFrame",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Run Server + App",
+      "configurations": ["1. SmartShip Server", "2. SmartShip App"],
+      "stopAll": true
+    }
+  ]
+}

@@ -1,76 +1,100 @@
 package view.util;
 
-import java.awt.*;
-import java.awt.event.*;
 import javax.swing.*;
-import javax.swing.table.*;
+import javax.swing.table.TableCellEditor;
+import javax.swing.table.TableCellRenderer;
+import javax.swing.table.TableColumnModel;
+import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.ActionListener;
+import java.util.function.IntConsumer;
 
+/**
+ * ButtonColumn
+ * ------------
+ * Puts a clickable action in every cell of one table column
+ * ("View invoice", "Receipt", "Pay now").
+ *
+ * Labels starting with "Pay" are drawn as a small green pill; everything
+ * else as a link with a document icon. The callback receives the MODEL row
+ * index, so it stays correct when the table is sorted. Empty cells show nothing.
+ * The table model must allow editing of this column – see UI.modelWithButton(...).
+ */
 public class ButtonColumn extends AbstractCellEditor implements TableCellRenderer, TableCellEditor, ActionListener {
+
     private final JTable table;
-    private final Action action;
-    private final JButton renderButton;
-    private final JButton editButton;
-    private String text;
-    private int editingRow;
+    private final IntConsumer onClick;
+    private final JButton editButton = makeButton("");
+    private final JLabel blank = new JLabel();
+    private String text = "";
+    private int editingRow = -1;
 
-    public ButtonColumn(JTable table, Action action, int column) {
+    public ButtonColumn(JTable table, int column, IntConsumer onClick) {
         this.table = table;
-        this.action = action;
-
-        renderButton = createStyledButton();
-        editButton = createStyledButton();
+        this.onClick = onClick;
         editButton.addActionListener(this);
-
-        TableColumnModel columnModel = table.getColumnModel();
-        columnModel.getColumn(column).setCellRenderer(this);
-        columnModel.getColumn(column).setCellEditor(this);
+        blank.setOpaque(true);
+        blank.setBackground(Theme.CARD);
+        TableColumnModel cm = table.getColumnModel();
+        cm.getColumn(column).setCellRenderer(this);
+        cm.getColumn(column).setCellEditor(this);
+        cm.getColumn(column).setPreferredWidth(150);
     }
 
-    private JButton createStyledButton() {
-        JButton btn = new JButton();
-        btn.setFocusPainted(false);
-        btn.setFont(new Font("Segoe UI", Font.BOLD, 12));
-        btn.setForeground(Color.BLACK);
-        btn.setBackground(new Color(245, 245, 245)); 
-        btn.setBorder(BorderFactory.createLineBorder(new Color(10, 45, 50), 1)); 
-        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btn.setOpaque(true); 
-        return btn;
+    private static JButton makeButton(String text) {
+        boolean pay = text.startsWith("Pay");
+        JButton b = pay ? UI.primaryButton(text, "card") : UI.linkButton(text);
+        if (!pay) ((UI.FlatButton) b).iconName = "doc";
+        b.setFont(Theme.bold(13));
+        if (pay) b.setBorder(BorderFactory.createEmptyBorder(6, 14, 6, 14));
+        return b;
+    }
+
+    private Component wrap(JButton b, boolean selected) {
+        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
+        p.setBackground(selected ? Theme.SELECTION : Theme.CARD);
+        p.add(b);
+        JPanel outer = new JPanel(new GridBagLayout());
+        outer.setBackground(p.getBackground());
+        GridBagConstraints gc = new GridBagConstraints();
+        gc.anchor = GridBagConstraints.WEST;
+        gc.weightx = 1;
+        outer.add(p, gc);
+        return outer;
     }
 
     @Override
-    public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
-                                                   boolean hasFocus, int row, int column) {
-        renderButton.setText((value == null) ? "" : value.toString());
-        if (isSelected) {
-            renderButton.setForeground(Color.BLACK);
-            renderButton.setBackground(new Color(225, 235, 235));
-        } else {
-            renderButton.setForeground(Color.BLACK);
-            renderButton.setBackground(new Color(245, 245, 245));
+    public Component getTableCellRendererComponent(JTable t, Object value, boolean sel, boolean focus, int row, int col) {
+        String s = value == null ? "" : value.toString();
+        if (s.isEmpty()) return blank;
+        if (s.startsWith("—") || s.equalsIgnoreCase("Not issued")) {
+            JLabel l = UI.muted(s);
+            l.setOpaque(true);
+            l.setBackground(Theme.CARD);
+            l.setBorder(BorderFactory.createEmptyBorder(0, 16, 0, 0));
+            return l;
         }
-        return renderButton;
+        return wrap(makeButton(s), sel);
     }
 
     @Override
-    public Component getTableCellEditorComponent(JTable table, Object value, boolean isSelected, int row, int column) {
-        text = (value == null) ? "" : value.toString();
-        editButton.setText(text);
+    public Component getTableCellEditorComponent(JTable t, Object value, boolean sel, int row, int col) {
+        text = value == null ? "" : value.toString();
         editingRow = row;
-        editButton.setForeground(Color.BLACK);
-        editButton.setBackground(new Color(230, 230, 230)); 
-        return editButton;
+        if (text.isEmpty() || text.startsWith("—") || text.equalsIgnoreCase("Not issued")) return blank;
+        JButton b = makeButton(text);
+        b.addActionListener(this);
+        return wrap(b, true);
     }
 
-    @Override
-    public Object getCellEditorValue() {
-        return text;
-    }
+    @Override public Object getCellEditorValue() { return text; }
 
     @Override
     public void actionPerformed(ActionEvent e) {
+        int viewRow = editingRow;
         fireEditingStopped();
-        ActionEvent event = new ActionEvent(table, ActionEvent.ACTION_PERFORMED, "" + editingRow);
-        action.actionPerformed(event);
+        if (viewRow >= 0 && viewRow < table.getRowCount()) {
+            onClick.accept(table.convertRowIndexToModel(viewRow));
+        }
     }
 }

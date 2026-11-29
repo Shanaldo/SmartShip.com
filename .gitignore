@@ -1,0 +1,5 @@
+bin/
+data/
+invoices/
+receipts/
+smartship.properties

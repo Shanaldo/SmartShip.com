@@ -1,157 +1,87 @@
 package storage;
 
-import model.Customer;
+import model.Payment;
 import model.Shipment;
+import util.Format;
 
-import java.io.*;
+import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.nio.file.Files;
 
 /**
  * InvoiceGenerator
  * ----------------
- * Handles creation, updating, and viewing of shipment invoices (.txt files).
+ * Builds the invoice text from the database records and saves a copy to
+ * invoices/Invoice_<tracking>.txt.
  *
- * Used when a shipment is created but not yet paid.
- * Each invoice is saved in the /invoices folder as:
- *      Invoice_<TrackingNumber>.txt
+ * The text is always rebuilt from the current data, so an invoice can never
+ * show an old amount or the wrong paid/unpaid status.
  */
-public class InvoiceGenerator {
+public final class InvoiceGenerator {
 
-    private static final String INVOICE_DIR = "invoices";
-    private static final DateTimeFormatter FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final String DIR = "invoices";
 
-    /**
-     * Generates and saves a text invoice for an unpaid shipment.
-     */
-    public static void generateInvoice(Customer customer, Shipment shipment, double amountDue) {
-        if (customer == null || shipment == null) {
-            System.err.println("[InvoiceGenerator] Missing details — invoice not created.");
-            return;
+    private InvoiceGenerator() {}
+
+    public static String getInvoiceText(Shipment s, Payment invoice) {
+        String status = invoice == null ? "NOT YET ISSUED" : invoice.getDisplayStatus().toUpperCase();
+        String number = invoice == null ? "—" : "INV-" + String.format("%05d", invoice.getPaymentId());
+        String customer = s.getCustomer() == null ? "" : s.getCustomer().getUsername();
+        String trn = s.getCustomerTrn();
+        String email = s.getCustomer() == null ? "" : Format.safe(s.getCustomer().getEmail());
+        String phone = s.getCustomer() == null ? "" : Format.safe(s.getCustomer().getPhone());
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("==============================================\n");
+        sb.append("          SMARTSHIP JAMAICA — INVOICE\n");
+        sb.append("==============================================\n\n");
+        sb.append(String.format("Invoice No.   : %s%n", number));
+        sb.append(String.format("Date issued   : %s%n", invoice == null ? "—" : Format.dateTime(invoice.getDateTime())));
+        sb.append(String.format("Status        : %s%n%n", status));
+
+        sb.append("BILL TO\n");
+        sb.append(String.format("  Name        : %s%n", customer));
+        sb.append(String.format("  TRN         : %s%n", trn));
+        sb.append(String.format("  Email       : %s%n", email));
+        sb.append(String.format("  Phone       : %s%n%n", phone));
+
+        sb.append("SHIPMENT\n");
+        sb.append(String.format("  Shipment ID : %d%n", s.getShipmentId()));
+        sb.append(String.format("  Tracking #  : %s%n", s.getTrackingNumber()));
+        sb.append(String.format("  From        : %s%n", Format.safe(s.getSenderAddress())));
+        sb.append(String.format("  To          : %s (%s)%n", Format.safe(s.getRecipientName()), Format.safe(s.getRecipientAddress())));
+        sb.append(String.format("  Weight      : %.2f kg%n", s.getWeight()));
+        sb.append(String.format("  Dimensions  : %.0f x %.0f x %.0f cm%n", s.getLength(), s.getWidth(), s.getHeight()));
+        sb.append(String.format("  Type / Zone : %s / %s%n", s.getType(), s.getZone()));
+        sb.append(String.format("  Distance    : %.1f km%n%n", s.getDistance()));
+
+        sb.append("----------------------------------------------\n");
+        sb.append(String.format("  AMOUNT DUE  : %s%n", invoice == null ? "—" : Format.money(invoice.getAmount())));
+        if (invoice != null && invoice.isPaid()) {
+            sb.append(String.format("  PAID        : %s via %s%n", Format.dateTime(invoice.getDateTime()), invoice.getMethod()));
         }
+        sb.append("----------------------------------------------\n\n");
+        if (invoice != null && invoice.isUnpaid()) {
+            sb.append("Pay online from your SmartShip account, or at\n");
+            sb.append("any SmartShip branch (cash or card).\n\n");
+        }
+        sb.append("Thank you for choosing SmartShip Jamaica.\n");
+        return sb.toString();
+    }
 
+    /** Saves the invoice text to the invoices folder. */
+    public static void save(Shipment s, Payment invoice) {
+        writeFile(DIR, "Invoice_" + s.getTrackingNumber() + ".txt", getInvoiceText(s, invoice));
+    }
+
+    static void writeFile(String dir, String name, String text) {
         try {
-            File folder = new File(INVOICE_DIR);
-            if (!folder.exists()) folder.mkdir();
-
-            String fileName = INVOICE_DIR + "/Invoice_" + shipment.getTrackingNumber() + ".txt";
-            File file = new File(fileName);
-
-            try (BufferedWriter writer = new BufferedWriter(
-                    new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
-                writer.write(getInvoiceText(customer, shipment, amountDue));
-            }
-
-            System.out.println("Invoice saved: " + fileName);
+            File folder = new File(dir);
+            Files.createDirectories(folder.toPath());
+            Files.writeString(new File(folder, name).toPath(), text, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            System.err.println("[InvoiceGenerator] Error writing invoice: " + e.getMessage());
-        }
-    }
-
-    /**
-     * Returns a formatted invoice as plain text (for display in a popup.
-     */
-    public static String getInvoiceText(Customer customer, Shipment shipment, double amountDue) {
-        return String.format(
-                "========================================\n" +
-                "        SMARTSHIP JAMAICA INVOICE\n" +
-                "========================================\n\n" +
-                "*** CUSTOMER INFORMATION ***\n" +
-                "Name: %s\n" +
-                "TRN: %s\n" +
-                "Email: %s\n" +
-                "Phone: %s\n\n" +
-                "*** SHIPMENT DETAILS ***\n" +
-                "Shipment ID: %d\n" +
-                "Tracking #: %s\n" +
-                "Origin: %s\n" +
-                "Destination: %s\n" +
-                "Weight: %.2f kg\n" +
-                "Zone: %s\n" +
-                "Distance: %.2f km\n" +
-                "Created On: %s\n\n" +
-                "*** PAYMENT SUMMARY ***\n" +
-                "Amount Due: $%.2f\n" +
-                "Status: UNPAID\n" +
-                "Date Issued: %s\n\n" +
-                "========================================\n" +
-                "Please make payment at your nearest SmartShip branch.\n" +
-                "Thank you for choosing SmartShip Jamaica.\n" +
-                "========================================",
-                customer.getUsername(),
-                customer.getTrn(),
-                customer.getEmail(),
-                customer.getPhone(),
-                shipment.getShipmentId(),
-                shipment.getTrackingNumber(),
-                shipment.getSenderAddress(),
-                shipment.getRecipientAddress(),
-                shipment.getWeight(),
-                shipment.getZone(),
-                shipment.getDistance(),
-                LocalDateTime.now().format(FORMAT),
-                amountDue,
-                LocalDateTime.now().format(FORMAT)
-        );
-    }
-
-    /**
-     * Loads an existing invoice from file, if found.
-     */
-    public static String loadInvoiceText(File file) {
-        if (file == null || !file.exists()) return null;
-        try {
-            return new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            System.err.println("[InvoiceGenerator] Error loading invoice: " + e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * Loads or regenerates an invoice by tracking number.
-     * Returns the invoice text for viewing.
-     */
-    public static String getOrGenerateInvoice(Customer customer, Shipment shipment, double amountDue) {
-        File file = new File(INVOICE_DIR + "/Invoice_" + shipment.getTrackingNumber() + ".txt");
-        String text = loadInvoiceText(file);
-
-        if (text == null) {
-            generateInvoice(customer, shipment, amountDue);
-            text = getInvoiceText(customer, shipment, amountDue);
-        }
-
-        return text;
-    }
-
-    /**
-     * Updates an existing invoice’s payment status (e.g., UNPAID → PAID).
-     */
-    public static void updateInvoiceStatus(Shipment shipment, String newStatus) {
-        if (shipment == null || newStatus == null) return;
-
-        File file = new File(INVOICE_DIR + "/Invoice_" + shipment.getTrackingNumber() + ".txt");
-        if (!file.exists()) {
-            System.err.println("[InvoiceGenerator] Invoice file not found for update: " + file.getName());
-            return;
-        }
-
-        try {
-            String text = loadInvoiceText(file);
-            if (text == null) return;
-
-            // Replace only the "Status: ..." line
-            String updated = text.replaceFirst("Status:\\s*UNPAID", "Status: " + newStatus.toUpperCase());
-
-            try (BufferedWriter writer = new BufferedWriter(
-                    new OutputStreamWriter(new FileOutputStream(file, false), StandardCharsets.UTF_8))) {
-                writer.write(updated);
-            }
-
-            System.out.println("Invoice status updated to " + newStatus.toUpperCase() + " for " + file.getName());
-        } catch (Exception e) {
-            System.err.println("[InvoiceGenerator] Failed to update invoice status: " + e.getMessage());
+            System.err.println("[Documents] Could not save " + name + ": " + e.getMessage());
         }
     }
 }

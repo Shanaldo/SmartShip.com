@@ -1,241 +1,161 @@
 package view.panel;
 
-import javax.swing.*;
-import javax.swing.table.*;
-import java.awt.*;
-import java.awt.event.ActionEvent;
-import java.util.List;
-
-import controller.*;
-import model.*;
-import storage.*;
+import model.Customer;
+import model.Payment;
+import model.Shipment;
+import util.Format;
 import view.SmartShipMainFrame;
-import view.util.ButtonColumn;
+import view.util.*;
+
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.table.DefaultTableModel;
+import java.awt.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
- * CustomerInvoicePanel
+ * CustomerInvoicePanel  ("My invoices")
  * --------------------
- * Displays invoices for the customer's shipments.
- * Uses PaymentDAO to show invoice status and date from the database.
+ * The customer's invoices from the payments table, with filters, search and
+ * a "Pay now" action (card or store credit) on unpaid ones.
  */
 public class CustomerInvoicePanel extends JPanel {
 
-    private final SmartShipMainFrame mainFrame;
-    private final Customer customer;
-    private final ShipmentController shipmentController;
+    private final SmartShipMainFrame frame;
+    private Customer customer;
 
-    private JTable invoiceTable;
-    private DefaultTableModel invoiceModel;
+    private final DefaultTableModel model = UI.modelWithButton(4, "Invoice #", "Amount", "Status", "Date", "Actions");
+    private final JTable table = UI.table(model, "doc|No invoices found|Invoices appear once a package has been processed.");
+    private final List<Payment> rows = new ArrayList<>();
+    private final Map<String, Shipment> shipments = new HashMap<>();
+    private List<Payment> all = new ArrayList<>();
+    private final UI.Chips status = UI.chips(new String[]{"All", "Unpaid", "Paid"}, s -> filter());
+    private final UI.Chips dates = UI.chips(CustomerViewShipmentsPanel.DATES, s -> filter());
+    private final JTextField search = UI.searchField("Find an invoice");
 
-    // DB access for payments
-    private final PaymentDAO paymentDAO = new PaymentDAO();
-
-    // --- Palette ---
-    private static final Color PRIMARY  = new Color(10, 45, 50);
-    private static final Color BG_SOFT  = new Color(240, 245, 244);
-    private static final Color FIELD_BG = Color.WHITE;
-    private static final Color BORDER   = new Color(205, 212, 215);
-
-    public CustomerInvoicePanel(SmartShipMainFrame mainFrame,
-                                Customer customer,
-                                ShipmentController shipmentController) {
-        this.mainFrame = mainFrame;
+    public CustomerInvoicePanel(SmartShipMainFrame frame, Customer customer) {
+        this.frame = frame;
         this.customer = customer;
-        this.shipmentController = shipmentController;
-
-        initUI();
-        loadInvoices();
-    }
-
-    // ====================== UI SETUP ======================
-    private void initUI() {
         setLayout(new BorderLayout());
-        setBackground(BG_SOFT);
 
-        // ===== Header =====
-        JPanel header = new JPanel(new BorderLayout());
-        header.setBackground(PRIMARY);
-        header.setBorder(BorderFactory.createEmptyBorder(12, 20, 12, 20));
+        dates.setSelected("All Time");
+        UI.onChange(search, this::filter);
+        new ButtonColumn(table, 4, this::action);
 
-        JLabel title = new JLabel("Invoices");
-        title.setFont(new Font("Segoe UI", Font.BOLD, 24));
-        title.setForeground(Color.WHITE);
-        header.add(title, BorderLayout.WEST);
+        JPanel head = new JPanel(new BorderLayout());
+        head.setOpaque(false);
+        JPanel titleRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        titleRow.setOpaque(false);
+        titleRow.add(new JLabel(Icons.get("doc", 24, Theme.PRIMARY_DARK)));
+        titleRow.add(UI.title("Invoice history"));
+        head.add(titleRow, BorderLayout.WEST);
+        head.add(status, BorderLayout.EAST);
 
-        JPanel headerBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        headerBtns.setOpaque(false);
+        JPanel dateRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        dateRow.setOpaque(false);
+        dateRow.add(UI.label("Issued   "));
+        dateRow.add(dates);
 
-        JButton refreshBtn = outlineButton("Refresh");
-        JButton backBtn    = outlineButton("Back");
+        JPanel controls = new JPanel();
+        controls.setOpaque(false);
+        controls.setLayout(new BoxLayout(controls, BoxLayout.Y_AXIS));
+        search.setMaximumSize(new Dimension(Integer.MAX_VALUE, FlatComboBoxUI.HEIGHT));
+        for (JComponent c : new JComponent[]{head, search, dateRow}) {
+            c.setAlignmentX(LEFT_ALIGNMENT);
+            controls.add(c);
+            controls.add(Box.createVerticalStrut(16));
+        }
 
-        refreshBtn.addActionListener(e -> loadInvoices());
-        backBtn.addActionListener(e ->
-                mainFrame.switchPanel(new CustomerDashboardPanel(mainFrame, customer)));
+        JScrollPane sp = new JScrollPane(table);
+        sp.setBorder(BorderFactory.createEmptyBorder());
+        sp.getViewport().setBackground(Theme.CARD);
+        JPanel card = UI.card(new BorderLayout());
+        card.add(controls, BorderLayout.NORTH);
+        card.add(sp, BorderLayout.CENTER);
 
-        headerBtns.add(refreshBtn);
-        headerBtns.add(backBtn);
-        header.add(headerBtns, BorderLayout.EAST);
-        add(header, BorderLayout.NORTH);
+        JPanel content = new JPanel(new BorderLayout(0, 18));
+        content.setOpaque(false);
+        content.add(UI.banner("Invoices are issued once your package has been processed at our warehouse. "
+                + "Pay online by card or with your store credit."), BorderLayout.NORTH);
+        content.add(card, BorderLayout.CENTER);
 
-        // ===== Table =====
-        JPanel invoicePanel = new JPanel(new BorderLayout());
-
-        invoiceModel = new DefaultTableModel(
-                new String[]{"Shipment ID", "Amount (JMD)", "Zone",
-                        "Status", "Date Issued", "Action"}, 0
-        ) {
-            @Override public boolean isCellEditable(int row, int col) {
-                return col == 5; // Only “Action” column has buttons
-            }
-        };
-
-        invoiceTable = createStyledTable(invoiceModel);
-        JScrollPane scrollPane = new JScrollPane(invoiceTable);
-        scrollPane.setBorder(BorderFactory.createEmptyBorder(10, 20, 10, 20));
-        invoicePanel.add(scrollPane, BorderLayout.CENTER);
-
-        add(invoicePanel, BorderLayout.CENTER);
-
-        // === Add “View Invoice” Button Column ===
-        Action viewInvoiceAction = new AbstractAction("View Invoice") {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                int row = Integer.parseInt(e.getActionCommand());
-                String shipmentId = invoiceModel.getValueAt(row, 0).toString();
-                viewInvoiceFor(shipmentId);
-            }
-        };
-        new ButtonColumn(invoiceTable, viewInvoiceAction, 5);
+        add(UI.page(UI.header("My invoices", "Review charges, see outstanding balances and pay securely."), content));
+        load();
     }
 
-    // ====================== TABLE STYLE ======================
-    private JTable createStyledTable(DefaultTableModel model) {
-        JTable table = new JTable(model);
-        table.setRowHeight(28);
-        table.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        table.setGridColor(new Color(232, 235, 238));
-        table.setShowVerticalLines(false);
-        table.setSelectionBackground(PRIMARY);
-        table.setSelectionForeground(Color.WHITE);
-
-        JTableHeader th = table.getTableHeader();
-        th.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        th.setBackground(FIELD_BG);
-        th.setBorder(BorderFactory.createLineBorder(BORDER));
-        th.setReorderingAllowed(false);
-        th.setResizingAllowed(false);
-
-        return table;
+    private void load() {
+        shipments.clear();
+        for (Shipment s : frame.getShipmentController().getShipmentsByCustomer(customer)) {
+            shipments.put(String.valueOf(s.getShipmentId()), s);
+        }
+        all = frame.getPaymentController().getPaymentsFor(customer).stream()
+                .filter(p -> !Payment.VOID.equals(p.getStatus())).toList();
+        long unpaid = all.stream().filter(Payment::isUnpaid).count();
+        status.setLabel("All", "All (" + all.size() + ")");
+        status.setLabel("Unpaid", "Unpaid (" + unpaid + ")");
+        status.setLabel("Paid", "Paid (" + (all.size() - unpaid) + ")");
+        filter();
     }
 
-    // ====================== BUTTON STYLE ======================
-    private JButton outlineButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        b.setForeground(PRIMARY);
-        b.setBackground(Color.WHITE);
-        b.setFocusPainted(false);
-        b.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(PRIMARY),
-                BorderFactory.createEmptyBorder(6, 14, 6, 14)
-        ));
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        return b;
+    private void filter() {
+        model.setRowCount(0);
+        rows.clear();
+        String q = search.getText().trim().toLowerCase();
+        for (Payment p : all) {
+            if ("Unpaid".equals(status.getSelected()) && !p.isUnpaid()) continue;
+            if ("Paid".equals(status.getSelected()) && !p.isPaid()) continue;
+            if (!CustomerViewShipmentsPanel.inDateRange(p.getDateTime(), dates.getSelected())) continue;
+            Shipment s = shipments.get(p.getShipmentId());
+            String number = "INV-" + String.format("%05d", p.getPaymentId());
+            String tracking = s == null ? "Shipment " + p.getShipmentId() : s.getTrackingNumber();
+            if (!q.isEmpty() && !(number + " " + tracking).toLowerCase().contains(q)) continue;
+            rows.add(p);
+            model.addRow(new Object[]{
+                    new UI.Cell("doc", number, tracking),
+                    UI.twoLine("JMD " + String.format("%,.2f", p.getAmount()), p.isPaid() ? Format.safe(p.getMethod()) : "Due now"),
+                    p.getDisplayStatus(),
+                    UI.twoLine(Format.dateTime(p.getDateTime()), p.isPaid() ? "Paid" : "Issued"),
+                    p.isUnpaid() ? "Pay now" : "View invoice"});
+        }
     }
 
-    // ====================== LOAD INVOICES ======================
-    private void loadInvoices() {
-        invoiceModel.setRowCount(0);
+    private void action(int row) {
+        Payment p = rows.get(row);
+        if (p.isUnpaid()) pay(p);
+        else view(p);
+    }
 
-        // always reload from file so it's fresh
-        shipmentController.reload();
-        List<Shipment> shipments = FileManager.loadShipments();
+    private void view(Payment p) {
+        Shipment s = shipments.get(p.getShipmentId());
+        if (s == null) { UI.warn(this, "Shipment details not found."); return; }
+        DocumentViewer.show(this, "Invoice – " + s.getTrackingNumber(), frame.getPaymentController().getInvoiceText(s),
+                "Invoice_" + s.getTrackingNumber() + ".txt");
+    }
 
-        for (Shipment s : shipments) {
-            if (s.getCustomerTrn() == null ||
-                !s.getCustomerTrn().equalsIgnoreCase(customer.getTrn())) {
-                continue;
-            }
+    private void pay(Payment inv) {
+        customer = frame.getCustomerController().refresh(customer);
+        Shipment s = shipments.get(inv.getShipmentId());
+        String method = PaymentDialog.ask(this, inv, s, customer.getCreditBalance(), false);
+        if (method == null) return;
 
-            String shipmentKey = String.valueOf(s.getShipmentId());
-
-            // ---- pull latest payment / invoice from DB ----
-            Payment latest = paymentDAO.findLatestForShipment(shipmentKey);
-
-            double amount = (latest != null) ? latest.getAmount() : s.getAmountToPay();
-
-            String status;
-            String dateIssued;
-
-            if (latest != null) {
-                status = "Completed".equalsIgnoreCase(latest.getStatus())
-                        ? "Paid"
-                        : "Unpaid";
-                dateIssued = latest.getFormattedDate();
+        String err = PaymentDialog.CREDIT.equals(method)
+                ? frame.getPaymentController().payWithCredit(customer, inv)
+                : frame.getPaymentController().payInvoice(inv, method);
+        if (err != null) {
+            UI.warn(this, err);
+        } else {
+            Payment paid = frame.getPaymentController().findPayment(inv.getPaymentId());
+            Shipment fresh = frame.getPaymentController().findShipmentFor(inv);
+            if (fresh != null && paid != null) {
+                DocumentViewer.show(this, "Payment successful – receipt",
+                        frame.getPaymentController().getReceiptText(fresh, paid), "Receipt_" + fresh.getTrackingNumber() + ".txt");
             } else {
-                // fallback: use shipment info
-                status = (s.getStatus() != null &&
-                        s.getStatus().equalsIgnoreCase("Paid")) ? "Paid" : "Unpaid";
-
-                dateIssued = (s.getPaymentDate() != null)
-                        ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm")
-                                .format(s.getPaymentDate())
-                        : "—";
+                UI.info(this, "Payment successful.");
             }
-            // -----------------------------------------------
-
-            invoiceModel.addRow(new Object[]{
-                    s.getShipmentId(),
-                    String.format("%.2f", amount),
-                    s.getZone(),
-                    status,
-                    dateIssued,
-                    "View Invoice"
-            });
         }
-
-        if (invoiceModel.getRowCount() == 0) {
-            invoiceModel.addRow(new Object[]{"—", "—", "—",
-                    "No Invoices Found", "—", ""});
-        }
-    }
-
-    // ====================== VIEW INVOICE ======================
-    private void viewInvoiceFor(String shipmentId) {
-        List<Shipment> shipments = FileManager.loadShipments();
-        Shipment shipment = shipments.stream()
-                .filter(s -> String.valueOf(s.getShipmentId()).equalsIgnoreCase(shipmentId)
-                        || (s.getTrackingNumber() != null
-                        && s.getTrackingNumber().equalsIgnoreCase(shipmentId)))
-                .findFirst()
-                .orElse(null);
-
-        if (shipment == null) {
-            JOptionPane.showMessageDialog(this,
-                    "Invoice not found for this shipment.",
-                    "Not Found",
-                    JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        String shipmentKey = String.valueOf(shipment.getShipmentId());
-        Payment latest = paymentDAO.findLatestForShipment(shipmentKey);
-
-        double amount = (latest != null) ? latest.getAmount()
-                                         : shipment.getAmountToPay();
-
-        String invoiceText = InvoiceGenerator.getOrGenerateInvoice(customer, shipment, amount);
-
-        JTextArea textArea = new JTextArea(invoiceText);
-        textArea.setEditable(false);
-        textArea.setFont(new Font("Consolas", Font.PLAIN, 13));
-        textArea.setCaretPosition(0);
-
-        JScrollPane scrollPane = new JScrollPane(textArea);
-        scrollPane.setPreferredSize(new Dimension(600, 500));
-
-        JOptionPane.showMessageDialog(this, scrollPane,
-                "Invoice for Shipment " + shipmentId,
-                JOptionPane.INFORMATION_MESSAGE);
+        load();
     }
 }

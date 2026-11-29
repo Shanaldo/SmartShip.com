@@ -1,271 +1,288 @@
 package view.panel;
 
-import javax.swing.*;
-import javax.swing.table.*;
-import java.awt.*;
-import java.text.SimpleDateFormat;
-import java.util.List;
-
-import controller.*;
-import model.*;
-import storage.PaymentDAO;      // ⬅ NEW
-import model.Payment;          // ⬅ NEW
+import controller.PaymentController;
+import model.Customer;
+import model.Payment;
+import model.Shipment;
+import model.ShipmentStatus;
+import util.Format;
 import view.SmartShipMainFrame;
+import view.util.*;
 
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.table.DefaultTableModel;
+import java.awt.*;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * CustomerViewShipmentsPanel  ("My packages")
+ * --------------------------
+ * Every shipment the customer has made, with status tabs, live search,
+ * date filters and an invoice link per row. Clicking a row opens the
+ * package details (journey stepper, details, cancel / pay).
+ */
 public class CustomerViewShipmentsPanel extends JPanel {
 
-    private final SmartShipMainFrame mainFrame;
+    private static final String[] TABS = {"All", "Awaiting payment", "On the way", "Delivered", "Cancelled"};
+    private static final String[] TAB_ICONS = {"box", "doc", "truck", "checkCircle", "x"};
+    static final String[] DATES = {"Today", "7 Days", "This Month", "All Time"};
+
+    private final SmartShipMainFrame frame;
     private final Customer customer;
-    private final ShipmentController shipmentController;
-    private JTable shipmentTable;
-    private DefaultTableModel tableModel;
 
-    // DB access for payments
-    private final PaymentDAO paymentDAO = new PaymentDAO();   // ⬅ NEW
+    private final DefaultTableModel model = UI.modelWithButton(5,
+            "Package", "Tracking number", "Weight", "Status", "Shipping (JMD)", "Invoice");
+    private final JTable table = UI.table(model, "box|No packages found|Try another filter, or create a new shipment.");
+    private final List<Shipment> rows = new ArrayList<>();
+    private final Map<Integer, Payment> invoices = new HashMap<>();
+    private final UI.Chips tabs;
+    private final UI.Chips dates;
+    private final JTextField search = UI.searchField("Find a package");
+    private final JLabel count = UI.muted(" ");
 
-    // Keep a reference so we can refresh it after payments
-    private JComboBox<String> trackingDropdown;
-
-    public CustomerViewShipmentsPanel(SmartShipMainFrame mainFrame,
-                                      Customer customer,
-                                      ShipmentController shipmentController) {
-        this.mainFrame = mainFrame;
+    public CustomerViewShipmentsPanel(SmartShipMainFrame frame, Customer customer) {
+        this.frame = frame;
         this.customer = customer;
-        this.shipmentController = shipmentController;
-        initUI();
-        loadShipments();
-    }
-
-    // ===================== UI =====================
-    private void initUI() {
         setLayout(new BorderLayout());
-        setBackground(Color.WHITE);
 
-        // ===== Header Bar =====
-        JPanel header = new JPanel(new BorderLayout());
-        header.setBackground(new Color(10, 45, 50));
-        header.setBorder(BorderFactory.createEmptyBorder(10, 20, 10, 20));
+        JButton create = UI.primaryButton("Create shipment", "plus");
+        create.addActionListener(e -> frame.switchPanel(new CustomerCreateShipmentPanel(frame, customer)));
 
-        JLabel title = new JLabel("Shipments");
-        title.setForeground(Color.WHITE);
-        title.setFont(new Font("Segoe UI", Font.BOLD, 20));
-        header.add(title, BorderLayout.WEST);
+        tabs = UI.filterTabs(TABS, TAB_ICONS, s -> filter());
+        dates = UI.chips(DATES, s -> filter());
+        dates.setSelected("All Time");
+        UI.onChange(search, this::filter);
 
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        buttonPanel.setOpaque(false);
+        // status tabs card
+        JPanel tabCard = UI.card(new BorderLayout());
+        tabCard.setBorder(new EmptyBorder(4, 14, 0, 14));
+        tabCard.add(tabs, BorderLayout.WEST);
 
-        JButton refreshBtn = createHeaderButton("Refresh");
-        JButton backBtn = createHeaderButton("Back");
+        // list card
+        JPanel listHead = new JPanel(new GridLayout(2, 1, 0, 4));
+        listHead.setOpaque(false);
+        listHead.add(UI.title("Shipment list"));
+        JLabel hint = UI.muted("Search by tracking number, recipient or address.");
+        hint.setFont(Theme.regular(14));
+        listHead.add(hint);
 
-        refreshBtn.addActionListener(e -> {
-            shipmentController.reload();      // pull latest from file (after payments, etc.)
-            loadShipments();
-            refreshTrackingDropdown(trackingDropdown);
+        JPanel searchRow = new JPanel(new BorderLayout());
+        searchRow.setOpaque(false);
+        search.setPreferredSize(new Dimension(520, FlatComboBoxUI.HEIGHT));
+        searchRow.add(search, BorderLayout.WEST);
+
+        JPanel dateRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        dateRow.setOpaque(false);
+        JLabel added = UI.label("Added   ");
+        dateRow.add(added);
+        dateRow.add(dates);
+
+        JPanel controls = new JPanel();
+        controls.setOpaque(false);
+        controls.setLayout(new BoxLayout(controls, BoxLayout.Y_AXIS));
+        for (JComponent c : new JComponent[]{listHead, searchRow, dateRow}) {
+            c.setAlignmentX(LEFT_ALIGNMENT);
+            controls.add(c);
+            controls.add(Box.createVerticalStrut(16));
+        }
+
+        new ButtonColumn(table, 5, this::viewInvoice);
+        int[] widths = {250, 150, 80, 130, 150, 150};
+        for (int i = 0; i < widths.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        table.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                int col = table.columnAtPoint(e.getPoint());
+                if (col == 5 || table.getSelectedRow() < 0) return;
+                showDetails(CustomerViewShipmentsPanel.this, frame, rows.get(UI.selectedModelRow(table)), () -> load());
+            }
         });
-        backBtn.addActionListener(e -> mainFrame.switchPanel(
-                new CustomerDashboardPanel(mainFrame, customer)
-        ));
+        table.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
-        buttonPanel.add(refreshBtn);
-        buttonPanel.add(backBtn);
-        header.add(buttonPanel, BorderLayout.EAST);
-        add(header, BorderLayout.NORTH);
+        JScrollPane sp = new JScrollPane(table);
+        sp.setBorder(BorderFactory.createEmptyBorder());
+        sp.getViewport().setBackground(Theme.CARD);
 
-        // ===== Tabs =====
-        JTabbedPane tabPane = new JTabbedPane();
-        tabPane.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        JPanel listCard = UI.card(new BorderLayout(0, 4));
+        listCard.add(controls, BorderLayout.NORTH);
+        listCard.add(sp, BorderLayout.CENTER);
+        listCard.add(count, BorderLayout.SOUTH);
+        count.setHorizontalAlignment(SwingConstants.CENTER);
+        count.setBorder(new EmptyBorder(10, 0, 0, 0));
 
-        // === Shipments Table Panel ===
-        JPanel shipmentsPanel = new JPanel(new BorderLayout());
-        shipmentsPanel.setBackground(Color.WHITE);
+        JPanel content = new JPanel(new BorderLayout(0, 18));
+        content.setOpaque(false);
+        content.add(tabCard, BorderLayout.NORTH);
+        content.add(listCard, BorderLayout.CENTER);
 
-        tableModel = new DefaultTableModel(new String[]{
-                "Shipment ID", "Tracking #", "Origin", "Destination",
-                "Weight (kg)", "Status", "Assigned Driver"
-        }, 0) {
-            @Override public boolean isCellEditable(int row, int column) { return false; }
+        add(UI.page(UI.header("My packages", "Follow each shipment from booking to delivery.", create), content));
+        load();
+    }
+
+    private List<Shipment> all = new ArrayList<>();
+
+    private void load() {
+        all = frame.getShipmentController().getShipmentsByCustomer(customer);
+        invoices.clear();
+        for (Payment p : frame.getPaymentController().getPaymentsFor(customer)) {
+            if (Payment.VOID.equals(p.getStatus())) continue;
+            try { invoices.putIfAbsent(Integer.parseInt(p.getShipmentId().trim()), p); } catch (NumberFormatException ignored) {}
+        }
+        filter();
+    }
+
+    /** True if the date falls in "Today", "7 Days", "This Month" or "All Time". */
+    static boolean inDateRange(LocalDateTime t, String range) {
+        if ("All Time".equals(range) || range == null) return true;
+        if (t == null) return false;
+        LocalDate d = t.toLocalDate(), today = LocalDate.now();
+        return switch (range) {
+            case "Today" -> d.equals(today);
+            case "7 Days" -> !d.isBefore(today.minusDays(6));
+            case "This Month" -> d.getYear() == today.getYear() && d.getMonth() == today.getMonth();
+            default -> true;
         };
-
-        shipmentTable = new JTable(tableModel);
-        shipmentTable.setRowHeight(25);
-        shipmentTable.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        shipmentTable.setGridColor(new Color(230, 230, 230));
-        shipmentTable.setShowVerticalLines(false);
-        shipmentTable.setSelectionBackground(new Color(102, 178, 165));
-        shipmentTable.setSelectionForeground(Color.BLACK);
-        shipmentTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-
-        JTableHeader th = shipmentTable.getTableHeader();
-        th.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        th.setReorderingAllowed(false);
-        th.setResizingAllowed(false);
-
-        JScrollPane scrollPane = new JScrollPane(shipmentTable);
-        shipmentsPanel.add(scrollPane, BorderLayout.CENTER);
-
-        tabPane.addTab("My Shipments", shipmentsPanel);
-
-        // === Pre-Alerts (Placeholder) ===
-        JPanel preAlertPanel = new JPanel(new BorderLayout());
-        preAlertPanel.add(new JLabel("Pre-Alerts feature coming soon...", JLabel.CENTER), BorderLayout.CENTER);
-        tabPane.addTab("My Pre-Alerts", preAlertPanel);
-
-        // === Track Shipment Panel ===
-        JPanel trackPanel = new JPanel(new BorderLayout(10, 10));
-        trackPanel.setBackground(Color.WHITE);
-        trackPanel.setBorder(BorderFactory.createEmptyBorder(20, 30, 20, 30));
-
-        JPanel topPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 15, 10));
-        topPanel.setOpaque(false);
-
-        trackingDropdown = new JComboBox<>();
-        trackingDropdown.setPreferredSize(new Dimension(250, 30));
-        trackingDropdown.setFont(new Font("Segoe UI", Font.PLAIN, 14));
-
-        JButton trackBtn = new JButton("Track");
-        trackBtn.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        trackBtn.setBackground(new Color(0, 102, 85));
-        trackBtn.setForeground(Color.BLACK);
-        trackBtn.setFocusPainted(false);
-        trackBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-
-        topPanel.add(new JLabel("Select Tracking #:"));
-        topPanel.add(trackingDropdown);
-        topPanel.add(trackBtn);
-
-        JTextArea trackingResult = new JTextArea();
-        trackingResult.setFont(new Font("Segoe UI", Font.PLAIN, 14));
-        trackingResult.setEditable(false);
-        trackingResult.setLineWrap(true);
-        trackingResult.setWrapStyleWord(true);
-        trackingResult.setBorder(BorderFactory.createTitledBorder("Shipment Details"));
-
-        // Formatter for date+time
-        final SimpleDateFormat dtFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
-
-        trackBtn.addActionListener(e -> {
-            String selectedTracking = (String) trackingDropdown.getSelectedItem();
-            if (selectedTracking == null || selectedTracking.isBlank()
-                    || "No shipments available".equals(selectedTracking)) {
-                JOptionPane.showMessageDialog(this,
-                        "Please select a tracking number.",
-                        "Error", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
-
-            // Always read the freshest copy
-            shipmentController.reload();
-            Shipment s = shipmentController.findShipmentByTracking(selectedTracking);
-
-            if (s == null) {
-                trackingResult.setText("Shipment not found. Please refresh or try again.");
-            } else {
-
-                // ---------- pull payment info from DB ----------
-                double paidAmount = 0.0;
-                String paymentText = "N/A";
-
-                String shipmentKey = String.valueOf(s.getShipmentId());
-                Payment latest = paymentDAO.findLatestForShipment(shipmentKey);
-
-                if (latest != null && "Completed".equalsIgnoreCase(latest.getStatus())) {
-                    paidAmount = latest.getAmount();
-                    paymentText = latest.getFormattedDate(); // uses paid_at
-                } else if (s.getAmountPaid() > 0 && s.getPaymentDate() != null) {
-                    // fallback to file values if DB row missing
-                    paidAmount = s.getAmountPaid();
-                    paymentText = dtFmt.format(s.getPaymentDate());
-                }
-                // ----------------------------------------------------
-
-                trackingResult.setText(String.format(
-                        "Shipment ID: %d%n" +
-                        "Tracking #: %s%n%n" +
-                        "Origin: %s%n" +
-                        "Destination: %s%n" +
-                        "Weight: %.2f kg%n" +
-                        "Status: %s%n" +
-                        "Assigned Driver: %s%n" +
-                        "Distance: %.1f km%n%n" +
-                        "Amount Paid: $%.2f%n" +
-                        "Payment Date: %s",
-                        s.getShipmentId(),
-                        safe(s.getTrackingNumber()),
-                        safe(s.getSenderAddress()),
-                        safe(s.getRecipientAddress()),
-                        s.getWeight(),
-                        safe(s.getStatus()),
-                        (s.getAssignedDriver() == null || s.getAssignedDriver().isBlank())
-                                ? "Unassigned" : s.getAssignedDriver(),
-                        s.getDistance(),
-                        paidAmount,
-                        paymentText
-                ));
-            }
-        });
-
-        trackPanel.add(topPanel, BorderLayout.NORTH);
-        trackPanel.add(new JScrollPane(trackingResult), BorderLayout.CENTER);
-
-        tabPane.addTab("Track Shipment", trackPanel);
-
-        add(tabPane, BorderLayout.CENTER);
-
-        // ===== Footer =====
-        JLabel footer = new JLabel("Track your shipments, pre-alerts, and more in one place.", JLabel.CENTER);
-        footer.setFont(new Font("Segoe UI", Font.ITALIC, 12));
-        footer.setForeground(Color.GRAY);
-        footer.setBorder(BorderFactory.createEmptyBorder(5, 0, 10, 0));
-        add(footer, BorderLayout.SOUTH);
-
-        // Populate dropdown initially
-        SwingUtilities.invokeLater(() -> refreshTrackingDropdown(trackingDropdown));
     }
 
-    private JButton createHeaderButton(String text) {
-        JButton btn = new JButton(text);
-        btn.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        btn.setBackground(Color.WHITE);
-        btn.setForeground(new Color(0, 102, 85));
-        btn.setFocusPainted(false);
-        btn.setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 12));
-        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        return btn;
+    private boolean matchesTab(Shipment s) {
+        String st = s.getStatus();
+        return switch (tabs.getSelected()) {
+            case "Awaiting payment" -> ShipmentStatus.PROCESSED.equals(st);
+            case "On the way" -> !ShipmentStatus.isFinished(st) && !ShipmentStatus.PROCESSED.equals(st);
+            case "Delivered" -> ShipmentStatus.DELIVERED.equals(st);
+            case "Cancelled" -> ShipmentStatus.CANCELLED.equals(st);
+            default -> true;
+        };
     }
 
-    // ===================== DATA LOADING =====================
-    private void loadShipments() {
-        tableModel.setRowCount(0);
-        List<Shipment> shipments = shipmentController.getShipmentsByCustomer(customer);
-
-        for (Shipment s : shipments) {
-            tableModel.addRow(new Object[]{
-                    s.getShipmentId(),
+    private void filter() {
+        model.setRowCount(0);
+        rows.clear();
+        String q = search.getText().trim().toLowerCase();
+        for (Shipment s : all) {
+            if (!matchesTab(s) || !inDateRange(s.getCreatedDate(), dates.getSelected())) continue;
+            String hay = (s.getTrackingNumber() + " " + s.getRecipientName() + " " + s.getRecipientAddress()).toLowerCase();
+            if (!q.isEmpty() && !hay.contains(q)) continue;
+            rows.add(s);
+            Payment inv = invoices.get(s.getShipmentId());
+            double price = inv != null ? inv.getAmount() : PaymentController.quote(s);
+            model.addRow(new Object[]{
+                    new UI.Cell("box", "To " + s.getRecipientName(), "#" + s.getShipmentId() + " · " + s.getType() + " · " + s.getZone()),
                     s.getTrackingNumber(),
-                    s.getSenderAddress(),
-                    s.getRecipientAddress(),
-                    String.format("%.2f", s.getWeight()),
+                    String.format("%.2f kg", s.getWeight()),
                     s.getStatus(),
-                    s.getAssignedDriver()
-            });
+                    (inv == null ? "est. " : "") + "JMD " + String.format("%,.2f", price),
+                    inv == null ? "Not issued" : "View invoice"});
         }
+        count.setText("Showing " + rows.size() + " of " + all.size() + " package" + (all.size() == 1 ? "" : "s"));
     }
 
-    private void refreshTrackingDropdown(JComboBox<String> dropdown) {
-        if (dropdown == null) return;
-        dropdown.removeAllItems();
-        List<Shipment> shipments = shipmentController.getShipmentsByCustomer(customer);
-        for (Shipment s : shipments) {
-            if (s.getTrackingNumber() != null && !s.getTrackingNumber().isBlank()) {
-                dropdown.addItem(s.getTrackingNumber());
-            }
-        }
-        if (dropdown.getItemCount() == 0) {
-            dropdown.addItem("No shipments available");
-        }
+    private void viewInvoice(int row) {
+        Shipment s = rows.get(row);
+        if (!invoices.containsKey(s.getShipmentId())) return;
+        DocumentViewer.show(this, "Invoice – " + s.getTrackingNumber(), frame.getPaymentController().getInvoiceText(s),
+                "Invoice_" + s.getTrackingNumber() + ".txt");
     }
 
-    private static String safe(String s) {
-        return (s == null) ? "" : s;
+    // =====================================================================
+    // Package details pop-up (also used by the Overview page)
+    // =====================================================================
+
+    static String row(String k, String v) {
+        return "<tr><td style='color:" + Theme.hex(Theme.TEXT_MUTED) + ";padding-right:18px'>" + k + "</td><td><b>" + Format.orDash(v) + "</b></td></tr>";
+    }
+
+    /** Shows the package journey and details. afterChange runs if the shipment was cancelled. */
+    public static void showDetails(Component parent, SmartShipMainFrame frame, Shipment s, Runnable afterChange) {
+        Window owner = SwingUtilities.getWindowAncestor(parent);
+        JDialog d = new JDialog(owner, "Package " + s.getTrackingNumber(), Dialog.ModalityType.APPLICATION_MODAL);
+
+        JPanel root = new JPanel(new BorderLayout(0, 18));
+        root.setBackground(Theme.CARD);
+        root.setBorder(new EmptyBorder(24, 28, 20, 28));
+
+        JPanel head = new JPanel(new BorderLayout(14, 0));
+        head.setOpaque(false);
+        head.add(UI.iconTile("box", 48, true), BorderLayout.WEST);
+        JPanel ht = new JPanel(new GridLayout(2, 1, 0, 2));
+        ht.setOpaque(false);
+        JLabel t = new JLabel("To " + s.getRecipientName());
+        t.setFont(Theme.bold(20));
+        t.setForeground(Theme.TEXT);
+        ht.add(t);
+        ht.add(UI.muted(s.getTrackingNumber() + "  ·  " + s.getStatus()));
+        head.add(ht, BorderLayout.CENTER);
+
+        StatusTimeline tl = new StatusTimeline();
+        tl.setStatus(s.getStatus());
+        tl.setPreferredSize(new Dimension(820, 96));
+
+        JLabel note = new JLabel(CustomerDashboardPanel.statusNote(s));
+        note.setFont(Theme.regular(14));
+        note.setForeground(Theme.TEXT_MUTED);
+
+        JLabel info = new JLabel("<html><table cellpadding='4'>"
+                + row("Tracking #", s.getTrackingNumber())
+                + row("From", s.getSenderAddress())
+                + row("To", s.getRecipientName() + ", " + s.getRecipientAddress() + " (" + s.getRecipientPhone() + ")")
+                + row("Package", String.format("%.2f kg, %.0f × %.0f × %.0f cm", s.getWeight(), s.getLength(), s.getWidth(), s.getHeight()))
+                + row("Service / zone", s.getType() + " / " + s.getZone() + String.format(" (%.1f km)", s.getDistance()))
+                + row("Driver", s.hasDriver() ? s.getAssignedDriver() : "Not assigned yet")
+                + row("Paid", s.getAmountPaid() > 0 ? Format.money(s.getAmountPaid()) + " on " + Format.dateTime(s.getPaymentDate()) : "Not yet")
+                + row("Booked", Format.dateTime(s.getCreatedDate()))
+                + "</table></html>");
+        info.setFont(Theme.regular(14));
+        info.setForeground(Theme.TEXT);
+        UI.RoundedPanel infoBox = new UI.RoundedPanel(14, Theme.ROW_ALT, null);
+        infoBox.setLayout(new BorderLayout());
+        infoBox.setBorder(new EmptyBorder(12, 14, 12, 14));
+        infoBox.add(info);
+
+        JPanel middle = new JPanel(new BorderLayout(0, 14));
+        middle.setOpaque(false);
+        middle.add(tl, BorderLayout.NORTH);
+        middle.add(note, BorderLayout.CENTER);
+        middle.add(infoBox, BorderLayout.SOUTH);
+
+        Payment inv = frame.getPaymentController().getInvoice(s);
+        JButton invoiceBtn = UI.secondaryButton("View invoice", "doc");
+        invoiceBtn.setEnabled(inv != null);
+        invoiceBtn.addActionListener(e -> DocumentViewer.show(d, "Invoice – " + s.getTrackingNumber(),
+                frame.getPaymentController().getInvoiceText(s), "Invoice_" + s.getTrackingNumber() + ".txt"));
+        JButton pay = UI.primaryButton("Pay invoice", "card");
+        pay.setVisible(inv != null && inv.isUnpaid() && frame.getCurrentUser() instanceof Customer);
+        pay.addActionListener(e -> {
+            d.dispose();
+            frame.switchPanel(new CustomerInvoicePanel(frame, (Customer) frame.getCurrentUser()));
+        });
+        JButton cancel = UI.dangerButton("Cancel shipment");
+        cancel.setVisible(ShipmentStatus.canCancel(s.getStatus()));
+        cancel.addActionListener(e -> {
+            if (!UI.confirm(d, "Cancel shipment " + s.getTrackingNumber() + "?\nAny unpaid invoice will be voided.")) return;
+            String err = frame.getShipmentController().cancel(s);
+            if (err != null) { UI.warn(d, err); return; }
+            d.dispose();
+            if (afterChange != null) afterChange.run();
+        });
+        JButton close = UI.secondaryButton("Close");
+        close.addActionListener(e -> d.dispose());
+
+        JPanel buttons = new JPanel(new BorderLayout());
+        buttons.setOpaque(false);
+        buttons.add(UI.row(cancel), BorderLayout.WEST);
+        buttons.add(UI.rowRight(invoiceBtn, pay, close), BorderLayout.EAST);
+
+        root.add(head, BorderLayout.NORTH);
+        root.add(middle, BorderLayout.CENTER);
+        root.add(buttons, BorderLayout.SOUTH);
+        d.setContentPane(root);
+        d.pack();
+        d.setLocationRelativeTo(parent);
+        d.setVisible(true);
     }
 }

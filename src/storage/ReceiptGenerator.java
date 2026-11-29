@@ -1,110 +1,46 @@
 package storage;
 
-import model.Customer;
-import model.Shipment;
 import model.Payment;
-
-import java.io.*;
-import java.nio.charset.StandardCharsets;
-import java.time.format.DateTimeFormatter;
+import model.Shipment;
+import util.Format;
 
 /**
  * ReceiptGenerator
  * ----------------
- * Handles creation and retrieval of customer payment receipts (.txt files).
- *
- * Used when a payment is completed.
- * Saves receipts under: /receipts/Receipt_<TrackingNumber>.txt
+ * Builds a payment receipt from the database records and saves a copy to
+ * receipts/Receipt_<tracking>.txt.
  */
-public class ReceiptGenerator {
+public final class ReceiptGenerator {
 
-    private static final String RECEIPT_DIR = "receipts";
-    private static final DateTimeFormatter FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final String DIR = "receipts";
 
-    // ======================================================
-    // RECEIPT GENERATION
-    // ======================================================
+    private ReceiptGenerator() {}
 
-    public static void generateReceipt(Customer customer, Shipment shipment, Payment payment) {
-        if (customer == null || shipment == null || payment == null) {
-            System.err.println("[ReceiptGenerator] Missing details — receipt not created.");
-            return;
-        }
+    public static String getReceiptText(Shipment s, Payment p) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("==============================================\n");
+        sb.append("          SMARTSHIP JAMAICA — RECEIPT\n");
+        sb.append("==============================================\n\n");
+        sb.append(String.format("Receipt No.   : RCPT-%05d%n", p.getPaymentId()));
+        sb.append(String.format("Date paid     : %s%n", Format.dateTime(p.getDateTime())));
+        sb.append(String.format("Paid by       : %s (TRN %s)%n%n", s.getCustomerName(), Format.safe(p.getCustomerTrn())));
 
-        try {
-            File folder = new File(RECEIPT_DIR);
-            if (!folder.exists()) folder.mkdir();
+        sb.append("SHIPMENT\n");
+        sb.append(String.format("  Shipment ID : %d%n", s.getShipmentId()));
+        sb.append(String.format("  Tracking #  : %s%n", s.getTrackingNumber()));
+        sb.append(String.format("  To          : %s%n", Format.safe(s.getRecipientName())));
+        sb.append(String.format("  Weight/Zone : %.2f kg / %s%n%n", s.getWeight(), s.getZone()));
 
-            String fileName = RECEIPT_DIR + "/Receipt_" + shipment.getTrackingNumber() + ".txt";
-            File file = new File(fileName);
-
-            try (BufferedWriter writer = new BufferedWriter(
-                    new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
-                writer.write(getReceiptText(customer, shipment, payment));
-            }
-
-            System.out.println("Receipt saved: " + fileName);
-        } catch (IOException e) {
-            System.err.println("[ReceiptGenerator] Error writing receipt: " + e.getMessage());
-        }
+        sb.append("----------------------------------------------\n");
+        sb.append(String.format("  AMOUNT PAID : %s%n", Format.money(p.getAmount())));
+        sb.append(String.format("  METHOD      : %s%n", Format.safe(p.getMethod())));
+        sb.append("----------------------------------------------\n\n");
+        sb.append("Thank you for shipping with SmartShip Jamaica!\n");
+        sb.append("Questions? Open a ticket under Support in the app.\n");
+        return sb.toString();
     }
 
-    public static String getReceiptText(Customer customer, Shipment shipment, Payment payment) {
-        return String.format(
-                "========================================\n" +
-                "        SMARTSHIP JAMAICA RECEIPT\n" +
-                "========================================\n\n" +
-                "*** CUSTOMER INFORMATION ***\n" +
-                "Name: %s\n" +
-                "TRN: %s\n\n" +
-                "*** SHIPMENT DETAILS ***\n" +
-                "Shipment ID: %d\n" +
-                "Tracking #: %s\n" +
-                "Status: %s\n" +
-                "Amount Paid: $%.2f\n\n" +
-                "*** PAYMENT INFORMATION ***\n" +
-                "Payment ID: %d\n" +
-                "Method: %s\n" +
-                "Date: %s\n\n" +
-                "========================================\n" +
-                "Thank you for using SmartShip Jamaica!\n" +
-                "For support: support@smartship.com\n" +
-                "========================================",
-                customer.getUsername(),
-                customer.getTrn(),
-                shipment.getShipmentId(),
-                shipment.getTrackingNumber(),
-                shipment.getStatus(),
-                payment.getAmount(),
-                payment.getPaymentId(),
-                payment.getMethod(),
-                payment.getDateTime().format(FORMAT)
-        );
-    }
-
-    // ======================================================
-    // FILE LOADERS (Shared)
-    // ======================================================
-
-    public static String loadReceiptText(File file) {
-        if (file == null || !file.exists()) return null;
-        try {
-            return new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            System.err.println("[ReceiptGenerator] Error loading receipt: " + e.getMessage());
-            return null;
-        }
-    }
-
-    public static String getOrGenerateReceipt(Customer customer, Shipment shipment, Payment payment) {
-        File file = new File(RECEIPT_DIR + "/Receipt_" + shipment.getTrackingNumber() + ".txt");
-        String text = loadReceiptText(file);
-
-        if (text == null) {
-            generateReceipt(customer, shipment, payment);
-            text = getReceiptText(customer, shipment, payment);
-        }
-
-        return text;
+    public static void save(Shipment s, Payment p) {
+        InvoiceGenerator.writeFile(DIR, "Receipt_" + s.getTrackingNumber() + ".txt", getReceiptText(s, p));
     }
 }

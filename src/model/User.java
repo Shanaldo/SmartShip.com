@@ -1,37 +1,38 @@
 package model;
 
-
 import java.io.Serializable;
 
-
+/**
+ * User
+ * ----
+ * Base class for every account type (Customer, Clerk, Manager, Driver).
+ *
+ * The password field holds the stored value from the database: a PBKDF2
+ * hash for new accounts (see util.PasswordUtil), or plain text for accounts
+ * created before hashing was added. Use util.PasswordUtil.matches(...) to check it.
+ */
 public class User implements Serializable {
-    private static final long serialVersionUID = 1L;
+    private static final long serialVersionUID = 2L;
 
     private String username;
-    private String password;  // plain text
+    private String password;
     private String role;
 
-    // --- Constructor ---
     public User(String username, String password, String role) {
-        this.username = username.trim();
-        this.password = password.trim();
+        this.username = trim(username);
+        this.password = trim(password);
         this.role = role;
     }
 
-    // --- Getters ---
     public String getUsername() { return username; }
     public String getPassword() { return password; }
-    public String getRole() { return role; }
+    public String getRole()     { return role; }
 
-    // --- Setters ---
-    public void setUsername(String username) { this.username = username.trim(); }
-    public void setPassword(String password) { this.password = password.trim(); }
-    public void setRole(String role) { this.role = role; }
+    public void setUsername(String username) { this.username = trim(username); }
+    public void setPassword(String password) { this.password = trim(password); }
+    public void setRole(String role)         { this.role = role; }
 
-    /** Compares entered password with stored one (plain text). */
-    public boolean checkPassword(String inputPassword) {
-        return password.equals(inputPassword.trim());
-    }
+    private static String trim(String s) { return s == null ? "" : s.trim(); }
 
     @Override
     public String toString() {
@@ -41,10 +42,8 @@ public class User implements Serializable {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (!(o instanceof User)) return false;
-        User user = (User) o;
-        return username.equalsIgnoreCase(user.username)
-                && role.equalsIgnoreCase(user.role);
+        if (!(o instanceof User user)) return false;
+        return username.equalsIgnoreCase(user.username) && role.equalsIgnoreCase(user.role);
     }
 
     @Override

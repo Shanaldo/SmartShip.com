@@ -1,0 +1,5 @@
+[Sun Nov 29 16:48:46.099147 2026] [mpm_winnt:notice] [pid 23868:tid 848] AH00455: Apache/2.4.6 (Win32) PHP/5.4.17 configured -- resuming normal operations
+[Sun Nov 29 16:48:46.099147 2026] [mpm_winnt:notice] [pid 23868:tid 848] AH00456: Apache Lounge VC10 Server built: Jul 16 2013 11:15:41
+[Sun Nov 29 16:48:46.099147 2026] [core:notice] [pid 23868:tid 848] AH00094: Command line: 'C:\\Users\\shana\\Documents\\Projects\\Smartship\\USBWebserver v8.6/apache2/bin/httpd_usbwv8.exe -d C:/Users/shana/Documents/Projects/Smartship/USBWebserver v8.6/apache2'
+[Sun Nov 29 16:48:46.110175 2026] [mpm_winnt:notice] [pid 23868:tid 848] AH00418: Parent: Created child process 23028
+[Sun Nov 29 16:48:46.838914 2026] [mpm_winnt:notice] [pid 23028:tid 864] AH00354: Child: Starting 64 worker threads.

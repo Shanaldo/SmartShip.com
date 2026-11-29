@@ -1,410 +1,191 @@
 package view.panel;
 
-import controller.ShipmentController;
 import model.Manager;
+import model.Payment;
 import model.Shipment;
+import model.ShipmentStatus;
+import util.Format;
 import view.SmartShipMainFrame;
+import view.util.Theme;
+import view.util.UI;
 
 import javax.swing.*;
-import javax.swing.border.EmptyBorder;
 import javax.swing.table.DefaultTableModel;
-import javax.swing.table.JTableHeader;
 import java.awt.*;
-import java.awt.event.ActionEvent;
 import java.io.File;
 import java.io.PrintWriter;
-import java.text.NumberFormat;
-import java.text.SimpleDateFormat;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.List;
 
+/**
+ * ManagerReportsPanel
+ * -------------------
+ * Revenue and shipment figures for a chosen period, broken down by zone and
+ * service type, with the payment list underneath and CSV export.
+ *
+ * Revenue comes from completed rows in the payments table (the original
+ * read it from shipments.txt, which was usually zero after a reload).
+ */
 public class ManagerReportsPanel extends JPanel {
 
-    // Theme
-    private static final Color PRIMARY    = new Color(10, 45, 50);
-    private static final Color MAIN_BG    = new Color(245, 248, 250);
-    private static final Color CARD_BG    = Color.WHITE;
-    private static final Color BORDER     = new Color(210, 215, 220);
-    private static final Color TABLE_GRID = new Color(232, 235, 238);
+    private static final String[] PERIODS = {"Today", "Last 7 days", "This month", "This year", "All time"};
 
-    private final SmartShipMainFrame mainFrame;
-    private final Manager manager;
-    private final ShipmentController shipmentController;
+    private final SmartShipMainFrame frame;
+    private final JComboBox<String> period = UI.combo(PERIODS);
+    private final JLabel revenue = new JLabel(), paymentsCount = new JLabel(), created = new JLabel(), delivered = new JLabel();
+    private final DefaultTableModel zoneModel = UI.model("Zone", "Payments", "Revenue");
+    private final DefaultTableModel typeModel = UI.model("Service", "Payments", "Revenue");
+    private final DefaultTableModel detailModel = UI.model("Date", "Receipt #", "Customer", "Shipment", "Zone", "Service", "Method", "Amount");
 
-    // Summary labels
-    private JLabel totalShipmentsLabel;
-    private JLabel deliveredShipmentsLabel;
-    private JLabel totalRevenueLabel;
-
-    // Period filter
-    private JComboBox<String> periodBox;
-
-    // Table
-    private JTable table;
-    private DefaultTableModel model;
-
-    private final SimpleDateFormat dateFmt = new SimpleDateFormat("yyyy-MM-dd");
-    private final NumberFormat currencyFmt = NumberFormat.getCurrencyInstance(Locale.US);
-
-    public ManagerReportsPanel(SmartShipMainFrame mainFrame,
-                               Manager manager,
-                               ShipmentController shipmentController) {
-        this.mainFrame = mainFrame;
-        this.manager = manager;
-        this.shipmentController = shipmentController;
-
+    public ManagerReportsPanel(SmartShipMainFrame frame, Manager manager) {
+        this.frame = frame;
         setLayout(new BorderLayout());
-        setBackground(MAIN_BG);
 
-        add(buildHeader(), BorderLayout.NORTH);
-        add(buildContent(), BorderLayout.CENTER);
+        JButton export = UI.headerButton("Export CSV");
+        export.addActionListener(e -> exportCsv());
+        period.setSelectedItem("This month");
+        period.addActionListener(e -> load());
 
-        loadData();   // initial load = All
+        JPanel tiles = new JPanel(new GridLayout(1, 4, 14, 0));
+        tiles.setOpaque(false);
+        tiles.add(UI.statTile("Revenue", revenue, "Completed payments", Theme.SUCCESS));
+        tiles.add(UI.statTile("Payments", paymentsCount, "Invoices paid", Theme.PRIMARY));
+        tiles.add(UI.statTile("Shipments created", created, "New bookings", Theme.INFO));
+        tiles.add(UI.statTile("Delivered", delivered, "Of those created", Theme.TEXT));
+
+        JPanel breakdown = new JPanel(new GridLayout(1, 2, 14, 0));
+        breakdown.setOpaque(false);
+        breakdown.add(smallTable("By zone", zoneModel));
+        breakdown.add(smallTable("By service type", typeModel));
+        breakdown.setPreferredSize(new Dimension(0, 200));
+
+        JPanel detail = new JPanel(new BorderLayout(0, 6));
+        detail.setOpaque(false);
+        detail.add(UI.title("Payments in this period"), BorderLayout.NORTH);
+        detail.add(UI.tableCard(UI.table(detailModel, "No payments in this period.")), BorderLayout.CENTER);
+
+        JPanel top = new JPanel(new BorderLayout(0, 12));
+        top.setOpaque(false);
+        top.add(UI.toolbar(new JComponent[]{UI.filter("Period", period)}), BorderLayout.NORTH);
+        top.add(tiles, BorderLayout.CENTER);
+
+        JPanel middle = new JPanel(new BorderLayout(0, 14));
+        middle.setOpaque(false);
+        middle.add(breakdown, BorderLayout.NORTH);
+        middle.add(detail, BorderLayout.CENTER);
+
+        JPanel content = new JPanel(new BorderLayout(0, 14));
+        content.setOpaque(false);
+        content.add(top, BorderLayout.NORTH);
+        content.add(middle, BorderLayout.CENTER);
+
+        add(UI.page(UI.header("Reports", "Business performance by period.", export), content));
+        load();
     }
 
-    // =========================================================
-    // HEADER
-    // =========================================================
-    private JComponent buildHeader() {
-        JPanel header = new JPanel(new BorderLayout());
-        header.setBackground(PRIMARY);
-        header.setBorder(new EmptyBorder(10, 18, 10, 18));
-
-        JLabel title = new JLabel("Reports & Summary");
-        title.setForeground(Color.WHITE);
-        title.setFont(new Font("Segoe UI", Font.BOLD, 22));
-
-        JButton backBtn = outlineHeaderButton("← Back");
-        backBtn.addActionListener(e ->
-                mainFrame.switchPanel(new ManagerDashboardPanel(mainFrame, manager)));
-
-        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        right.setOpaque(false);
-        right.add(backBtn);
-
-        header.add(title, BorderLayout.WEST);
-        header.add(right, BorderLayout.EAST);
-        return header;
+    private static JComponent smallTable(String title, DefaultTableModel m) {
+        JPanel p = new JPanel(new BorderLayout(0, 6));
+        p.setOpaque(false);
+        p.add(UI.title(title), BorderLayout.NORTH);
+        p.add(UI.tableCard(UI.table(m, "No data.")), BorderLayout.CENTER);
+        return p;
     }
 
-    private JButton outlineHeaderButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        b.setForeground(PRIMARY);
-        b.setBackground(Color.WHITE);
-        b.setFocusPainted(false);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Color.WHITE),
-                new EmptyBorder(6, 14, 6, 14)
-        ));
-        return b;
-    }
-
-    // =========================================================
-    // MAIN CONTENT
-    // =========================================================
-    private JComponent buildContent() {
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(MAIN_BG);
-        root.setBorder(new EmptyBorder(14, 18, 18, 18));
-
-        // -------- Summary cards --------
-        JPanel summaryRow = new JPanel(new GridLayout(1, 3, 12, 0));
-        summaryRow.setOpaque(false);
-
-        totalShipmentsLabel    = createSummaryCard(summaryRow, "Total Shipments");
-        deliveredShipmentsLabel = createSummaryCard(summaryRow, "Delivered Shipments");
-        totalRevenueLabel      = createSummaryCard(summaryRow, "Total Revenue");
-
-        root.add(summaryRow, BorderLayout.NORTH);
-
-        // -------- Center (filters + table) --------
-        JPanel center = new JPanel(new BorderLayout());
-        center.setOpaque(false);
-        center.setBorder(new EmptyBorder(12, 0, 0, 0));
-
-        // Filter bar: All / Today / This Week / This Month
-        JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        filters.setOpaque(false);
-
-        filters.add(new JLabel("Period:"));
-
-        periodBox = new JComboBox<>(new String[] {
-                "All",
-                "Today",
-                "This Week",
-                "This Month"
-        });
-        filters.add(periodBox);
-
-        JButton applyFilter = makePrimaryButton("Apply");
-        JButton resetFilter = makeOutlineButton("Reset");
-
-        applyFilter.addActionListener(e -> loadData());
-        resetFilter.addActionListener(e -> {
-            periodBox.setSelectedIndex(0);
-            loadData();
-        });
-
-        filters.add(applyFilter);
-        filters.add(resetFilter);
-
-        center.add(filters, BorderLayout.NORTH);
-
-        // Table
-        model = new DefaultTableModel(new String[]{
-                "ID", "Tracking #", "Customer", "Status", "Payment Date", "Amount Paid", "Driver"
-        }, 0) {
-            @Override public boolean isCellEditable(int r, int c) { return false; }
+    /** Start of the chosen period (null = all time). */
+    private LocalDateTime periodStart() {
+        LocalDate today = LocalDate.now();
+        return switch ((String) Objects.requireNonNull(period.getSelectedItem())) {
+            case "Today" -> today.atStartOfDay();
+            case "Last 7 days" -> today.minusDays(6).atStartOfDay();
+            case "This month" -> today.withDayOfMonth(1).atStartOfDay();
+            case "This year" -> today.withDayOfYear(1).atStartOfDay();
+            default -> null;
         };
-
-        table = createStyledTable(model);
-        JScrollPane scroll = new JScrollPane(table);
-        scroll.setBorder(BorderFactory.createLineBorder(BORDER));
-
-        center.add(scroll, BorderLayout.CENTER);
-
-        root.add(center, BorderLayout.CENTER);
-
-        // -------- Bottom: Export --------
-        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 10));
-        bottom.setOpaque(false);
-
-        JButton exportBtn = makePrimaryButton("Export to CSV");
-        exportBtn.addActionListener(this::handleExportCsv);
-
-        bottom.add(exportBtn);
-        root.add(bottom, BorderLayout.SOUTH);
-
-        return root;
     }
 
-    private JLabel createSummaryCard(JPanel parentRow, String title) {
-        JPanel card = new JPanel(new BorderLayout());
-        card.setBackground(CARD_BG);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(BORDER),
-                new EmptyBorder(10, 12, 10, 12)
-        ));
-
-        JLabel titleLbl = new JLabel(title);
-        titleLbl.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        titleLbl.setForeground(new Color(90, 95, 100));
-
-        JLabel valueLbl = new JLabel("0");
-        valueLbl.setFont(new Font("Segoe UI", Font.BOLD, 22));
-        valueLbl.setForeground(PRIMARY);
-
-        card.add(titleLbl, BorderLayout.NORTH);
-        card.add(valueLbl, BorderLayout.CENTER);
-
-        parentRow.add(card);
-        return valueLbl;
+    private boolean inPeriod(LocalDateTime t, LocalDateTime start) {
+        return start == null || (t != null && !t.isBefore(start));
     }
 
-    private JTable createStyledTable(DefaultTableModel model) {
-        JTable t = new JTable(model);
-        t.setRowHeight(26);
-        t.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        t.setGridColor(TABLE_GRID);
-        t.setShowVerticalLines(false);
-        t.setSelectionBackground(PRIMARY);
-        t.setSelectionForeground(Color.WHITE);
+    private void load() {
+        LocalDateTime start = periodStart();
+        Map<String, Shipment> byId = new HashMap<>();
+        List<Shipment> shipments = frame.getShipmentController().getAllShipments();
+        for (Shipment s : shipments) byId.put(String.valueOf(s.getShipmentId()), s);
 
-        JTableHeader th = t.getTableHeader();
-        th.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        th.setBackground(CARD_BG);
-        th.setBorder(BorderFactory.createLineBorder(BORDER));
-        th.setReorderingAllowed(false);
-
-        return t;
-    }
-
-    private JButton makePrimaryButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        b.setForeground(Color.WHITE);
-        b.setBackground(PRIMARY);
-        b.setFocusPainted(false);
-        b.setContentAreaFilled(false);
-        b.setOpaque(true);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setBorder(BorderFactory.createEmptyBorder(8, 20, 8, 20));
-        return b;
-    }
-
-    private JButton makeOutlineButton(String text) {
-        JButton b = new JButton(text);
-        b.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        b.setForeground(PRIMARY);
-        b.setBackground(Color.WHITE);
-        b.setFocusPainted(false);
-        b.setContentAreaFilled(true);
-        b.setOpaque(true);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(PRIMARY, 1, true),
-                new EmptyBorder(6, 20, 6, 20)
-        ));
-        return b;
-    }
-
-    // =========================================================
-    // DATA + FILTERING
-    // =========================================================
-    private void loadData() {
-        model.setRowCount(0);
-
-        List<Shipment> all = shipmentController.getAllShipments();
-        if (all == null) all = Collections.emptyList();
-
-        String selectedPeriod = (String) periodBox.getSelectedItem();
-        Date today = new Date();
-
-        int totalShipments   = 0;
-        int deliveredCount   = 0;
-        double totalRevenue  = 0.0;
-
-        for (Shipment s : all) {
-            totalShipments++;
-
-            Date payDate = s.getPaymentDate();
-            if (!matchesPeriod(payDate, selectedPeriod, today)) {
-                continue;
-            }
-
-            String status = safe(s.getStatus());
-            if ("Delivered".equalsIgnoreCase(status)) {
-                deliveredCount++;
-            }
-
-            double amount = s.getAmountPaid();
-            totalRevenue += amount;
-
-            String customerName = "";
-            if (s.getCustomer() != null && s.getCustomer().getUsername() != null) {
-                customerName = s.getCustomer().getUsername();
-            }
-
-            String dateStr = (payDate != null) ? dateFmt.format(payDate) : "";
-            String driverLic = safe(s.getDriverLicense());
-
-            model.addRow(new Object[] {
-                    s.getShipmentId(),
-                    safe(s.getTrackingNumber()),
-                    customerName,
-                    status,
-                    dateStr,
-                    currencyFmt.format(amount),
-                    driverLic
-            });
+        Map<String, double[]> zones = new TreeMap<>();   // [count, revenue]
+        Map<String, double[]> types = new TreeMap<>();
+        detailModel.setRowCount(0);
+        double total = 0;
+        int count = 0;
+        for (Payment p : frame.getPaymentController().getCompletedPayments()) {
+            if (!inPeriod(p.getDateTime(), start)) continue;
+            Shipment s = byId.get(p.getShipmentId());
+            String zone = s == null ? "Unknown" : Format.orDash(s.getZone());
+            String type = s == null ? "Unknown" : Format.orDash(s.getType());
+            zones.computeIfAbsent(zone, k -> new double[2]);
+            types.computeIfAbsent(type, k -> new double[2]);
+            zones.get(zone)[0]++; zones.get(zone)[1] += p.getAmount();
+            types.get(type)[0]++; types.get(type)[1] += p.getAmount();
+            total += p.getAmount();
+            count++;
+            detailModel.addRow(new Object[]{Format.dateTime(p.getDateTime()), "RCPT-" + String.format("%05d", p.getPaymentId()),
+                    s == null ? "—" : s.getCustomerName(), p.getShipmentId(), zone, type, p.getMethod(), Format.money(p.getAmount())});
         }
+        fill(zoneModel, zones);
+        fill(typeModel, types);
 
-        totalShipmentsLabel.setText(String.valueOf(totalShipments));
-        deliveredShipmentsLabel.setText(String.valueOf(deliveredCount));
-        totalRevenueLabel.setText(currencyFmt.format(totalRevenue));
+        long newShipments = shipments.stream().filter(s -> inPeriod(s.getCreatedDate(), start)).count();
+        long deliveredCount = shipments.stream()
+                .filter(s -> inPeriod(s.getCreatedDate(), start) && ShipmentStatus.DELIVERED.equals(s.getStatus())).count();
+
+        revenue.setText(Format.money(total));
+        paymentsCount.setText(String.valueOf(count));
+        created.setText(String.valueOf(newShipments));
+        delivered.setText(String.valueOf(deliveredCount));
     }
 
-    /**
-     * Checks if a payment date falls into the selected period.
-     * - "All": always true
-     * - "Today": same yyyy-MM-dd
-     * - "This Week": within last 7 days (inclusive)
-     * - "This Month": same month + year
-     */
-    private boolean matchesPeriod(Date paymentDate, String period, Date today) {
-        if (paymentDate == null) return false;  // unpaid / no date
-
-        if (period == null || "All".equalsIgnoreCase(period)) return true;
-
-        Calendar calPay = Calendar.getInstance();
-        calPay.setTime(paymentDate);
-
-        Calendar calToday = Calendar.getInstance();
-        calToday.setTime(today);
-
-        if ("Today".equalsIgnoreCase(period)) {
-            return calPay.get(Calendar.YEAR)  == calToday.get(Calendar.YEAR) &&
-                   calPay.get(Calendar.DAY_OF_YEAR) == calToday.get(Calendar.DAY_OF_YEAR);
+    private static void fill(DefaultTableModel m, Map<String, double[]> data) {
+        m.setRowCount(0);
+        for (Map.Entry<String, double[]> e : data.entrySet()) {
+            m.addRow(new Object[]{e.getKey(), (int) e.getValue()[0], Format.money(e.getValue()[1])});
         }
-
-        if ("This Week".equalsIgnoreCase(period)) {
-            // last 7 days including today
-            Calendar weekAgo = Calendar.getInstance();
-            weekAgo.setTime(today);
-            weekAgo.add(Calendar.DAY_OF_YEAR, -6);
-
-            return !paymentDate.before(weekAgo.getTime()) &&
-                   !paymentDate.after(today);
-        }
-
-        if ("This Month".equalsIgnoreCase(period)) {
-            return calPay.get(Calendar.YEAR)  == calToday.get(Calendar.YEAR) &&
-                   calPay.get(Calendar.MONTH) == calToday.get(Calendar.MONTH);
-        }
-
-        return true;
     }
 
-    // =========================================================
-    // EXPORT
-    // =========================================================
-    private void handleExportCsv(ActionEvent e) {
-        if (model.getRowCount() == 0) {
-            JOptionPane.showMessageDialog(this,
-                    "There is no data to export for the selected period.",
-                    "Nothing to Export",
-                    JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-
+    private void exportCsv() {
+        if (detailModel.getRowCount() == 0) { UI.info(this, "There are no payments in this period to export."); return; }
         JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Export report to CSV");
-        int result = chooser.showSaveDialog(this);
-        if (result != JFileChooser.APPROVE_OPTION) return;
-
+        chooser.setSelectedFile(new File("SmartShip_Report_" + LocalDate.now() + ".csv"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
         File file = chooser.getSelectedFile();
-        if (!file.getName().toLowerCase().endsWith(".csv")) {
-            file = new File(file.getParentFile(), file.getName() + ".csv");
-        }
+        if (!file.getName().toLowerCase().endsWith(".csv")) file = new File(file.getParentFile(), file.getName() + ".csv");
 
-        try (PrintWriter pw = new PrintWriter(file, "UTF-8")) {
-            // header
-            for (int c = 0; c < model.getColumnCount(); c++) {
-                if (c > 0) pw.print(",");
-                pw.print(model.getColumnName(c));
+        try (PrintWriter pw = new PrintWriter(file, StandardCharsets.UTF_8)) {
+            pw.println("SmartShip Jamaica report," + period.getSelectedItem() + ",generated " + Format.dateTime(LocalDateTime.now()));
+            pw.println("Revenue," + quote(revenue.getText()));
+            pw.println();
+            for (int c = 0; c < detailModel.getColumnCount(); c++) {
+                if (c > 0) pw.print(',');
+                pw.print(detailModel.getColumnName(c));
             }
             pw.println();
-
-            // rows
-            for (int r = 0; r < model.getRowCount(); r++) {
-                for (int c = 0; c < model.getColumnCount(); c++) {
-                    if (c > 0) pw.print(",");
-                    Object val = model.getValueAt(r, c);
-                    String text = (val == null) ? "" : val.toString().replace(",", " ");
-                    pw.print(text);
+            for (int r = 0; r < detailModel.getRowCount(); r++) {
+                for (int c = 0; c < detailModel.getColumnCount(); c++) {
+                    if (c > 0) pw.print(',');
+                    pw.print(quote(String.valueOf(detailModel.getValueAt(r, c))));
                 }
                 pw.println();
             }
-
-            pw.flush();
-            JOptionPane.showMessageDialog(this,
-                    "Report exported to:\n" + file.getAbsolutePath(),
-                    "Export Complete",
-                    JOptionPane.INFORMATION_MESSAGE);
+            UI.info(this, "Report saved to\n" + file.getAbsolutePath());
         } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this,
-                    "Error exporting CSV: " + ex.getMessage(),
-                    "Export Error",
-                    JOptionPane.ERROR_MESSAGE);
+            UI.error(this, "Could not export: " + ex.getMessage());
         }
     }
 
-    // =========================================================
-    // UTIL
-    // =========================================================
-    private String safe(String s) {
-        return (s == null) ? "" : s;
+    private static String quote(String s) {
+        return (s.contains(",") || s.contains("\"")) ? "\"" + s.replace("\"", "\"\"") + "\"" : s;
     }
 }
