@@ -51,3 +51,5 @@ Customers can reset their password from the login screen using a 6-digit code th
 - `network` – the login server and client
 - `util` – password hashing, input validation, formatting
 - `view` – the main window, with one file per screen in `view/panel`
+- USBWebserver v8.6 – download it from this repo's [Releases](https://github.com/Shanaldo/SmartShip.com/releases) page, unzip it anywhere and run `usbwebserver.exe`. It uses MySQL on port 3307 (user `root`, password `usbw`).
+
